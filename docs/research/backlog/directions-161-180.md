@@ -334,7 +334,7 @@ Acceptance: requirement-to-test checklist, real-file/local-model PTY proof of em
 
 ## SER-134 — Compare matched binary outcomes from two local Harbor jobs without running a benchmark
 
-- Status: `not-started`
+- Status: `in-progress`
 - Priority: 174
 - Score: 13
 - Importance: 4
