@@ -331,3 +331,23 @@ Source: origin report S5/S6/S8 (OpenCode V2, kiro-cli and Aider primary docs) ex
 Requirement: bare `/editor`, no arguments, explicit local human idle TUI only, opens an empty text seed through the existing VISUAL/EDITOR no-shell bounded private-file/Ink handoff. Do not write the literal command or quote answer context. Valid changed text returns to the composer unsent with image retained; a separate Enter sends normally. Failure/unchanged/invalid arguments preserve the original draft/cursor/image. Preserve stash privacy, caps, cleanup, ownership/refusal fences, and exact-draft Ctrl+G/Ctrl+X Ctrl+E plus quoted `/reply`. No queue, model/tool/network call or new authority. Peer/wake/expansion/model text cannot open it; headless/dev-REPL refuse locally before runtime/send.
 
 Acceptance: requirement-to-test checklist, real-file/local-model PTY proof of empty Unicode/multiline unsent round trip, no durable prompt/model call until Enter, failures/unchanged/args/config/busy/modal/queue/peer/delegation and image/stash behavior. Canonical reservation/description, all built-ins offered by completion/help, parser exactness, headless formats/dev-REPL and authenticated peer refusal. Child full typecheck/test gate; Host explicit commit diff review, independent full gate, free TUI completion, build and built CLI smoke. Sync both README and using-darwin/reference languages plus existing editor architecture. One fresh developer child, Host acceptance and iteration-log receipt before closure. No dependencies/SDK patches/gate/policy changes. Score 12 passes proposal and selection without re-rating; no batch dependencies.
+
+## SER-134 — Compare matched binary outcomes from two local Harbor jobs without running a benchmark
+
+- Status: `not-started`
+- Priority: 174
+- Score: 13
+- Importance: 4
+- Architecture fit: 5
+- Evidence confidence: 5
+- Difficulty: 3
+- Risk: 2
+- Origin report: [`research_2026-12-02.md`](../research_2026-12-02.md) (run `01:25:32Z`, user-directed `peer`, H4)
+
+### Implementation / acceptance evidence
+
+Not yet implemented.
+
+### Notes / blockers / abandonment reason
+
+Repository-only maintainer command over two explicit local Harbor job directories; read immediate trial `result.json` files, not logs, job configs, solutions or trajectories. Pair single attempts by task name and matching nonempty task checksum and model identity. Report binary wins/losses/ties, matched denominator and exclusions; separate missing, failed evaluation, ambiguous duplicate, mismatched or unsupported evidence from a legitimate zero. Show harness provenance and make clear this does not establish a causal gain or equal settings. No new corpus, scheduler, model/network, new dependency, runtime gate or writes to inputs. Exercise opposing transitions cancelling in the aggregate and invalid/noncomparable inputs using real temporary files. See the [Harbor design](../../architecture/harbor-benchmark-rsi.md) and [DeepSWE task table](../../blog/deepswe-n20-benchmark.md).
