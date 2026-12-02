@@ -334,7 +334,7 @@ Acceptance: requirement-to-test checklist, real-file/local-model PTY proof of em
 
 ## SER-134 — Compare matched binary outcomes from two local Harbor jobs without running a benchmark
 
-- Status: `in-progress`
+- Status: `done`
 - Priority: 174
 - Score: 13
 - Importance: 4
@@ -346,7 +346,7 @@ Acceptance: requirement-to-test checklist, real-file/local-model PTY proof of em
 
 ### Implementation / acceptance evidence
 
-Not yet implemented.
+Accepted `d79a3de` (source) and `81d6c55` (maintainer guide). Host inspected the explicit `83e32d2..d79a3de` diff, then `pnpm typecheck`, uninterrupted `pnpm test` (186 registered suites including real-file comparator cases), and `pnpm build` all exited 0 at the milestone. Independent test: transcribed the historical DeepSWE table into temporary trial files and invoked the public command; 20 paired, 11 both pass, seven both fail, one flip each way, 12 passes per side. This verifies the reader against published outcomes, not the original agents or a quality gain. [Supervision receipt](../../iteration-log.md#2026-12-02--ser-134-local-harbor-comparison).
 
 ### Notes / blockers / abandonment reason
 

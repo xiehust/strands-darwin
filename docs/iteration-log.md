@@ -4132,3 +4132,23 @@ cost: total=- input=- output=- cacheRead=- cacheWrite=- model=auto pricing=none
 Computed exclusive-bucket sum **6,494,329 tokens**. All token buckets were reported; cost total and components remain unknown, never zero or inferred from an unpriced `auto` model. Worker-process receipts only, not Host inference.
 
 **Halt: batch exhausted.** SER-133 is independently accepted and done; no unfinished routed record remains and none was abandoned. Ctrl+D changes (5), theme configuration (3) and Mermaid rendering (3) are report-only below-gate rejections. Commit closure artifacts, push current `main` once normally and verify `git log @{u}..` empty before reporting the actual push result. No force push, release, tag or package publication.
+
+## 2026-12-02 — SER-134 local Harbor comparison
+
+Fresh `developer` child `session-20261202-020004152`, launched from repository source (`pnpm tsx src/cli.ts --yolo --context-offload -p …`), managed task `bg-bab9d40d-b4e9-4cc3-8d83-21fb07ba8ab9`, exit 0, final output drained. No correction or provider retry. Origin: [user-directed Harness² research](research/research_2026-12-02.md). Verified clean `0364853` with `pnpm typecheck` and `pnpm test` before marking only SER-134 in progress at `83e32d2`; no intervening commits in `83e32d2..d79a3de` other than the worker's milestone.
+
+| Accepted commit | What changed | Host-rerun evidence |
+|---|---|---|
+| `d79a3de` | Offline `node bench/compare.mjs BASE_JOB CANDIDATE_JOB`, bilingual bench README, real-file CLI suite, free-runner registration and Harbor design cross-reference. | Reviewed explicit commit diff and `git diff --check`; `pnpm typecheck`, complete `pnpm test` (186 suites, including `verify-bench-compare.ts` and the editor PTY), `pnpm build` all passed in a single uninterrupted Host gate (`bg-a95c753b-1411-4506-8262-52d5b9fa3c9d`, exit 0). Separate Host fixture converted the published DeepSWE table into temporary trial files and ran the real command: 20 paired, 11 shared passes, seven shared failures, one flip each way; 12 passes per side. No live benchmark or private job data. |
+| `81d6c55` | Host docs sync: EN/ZH development guides link the command; architecture note distinguishes shipped comparison from proposed automation. No installed CLI/runtime or root README contract changed. | Checked guide links, Chinese anchor, actual command path and `git diff --check`; no spike pins the three edited docs paths. |
+
+The child reported a pre-commit timeout in the existing editor PTY suite; the failed suite and remaining suites passed in a selective continuation on unchanged source. That first child invocation of `pnpm test` was **not** green; acceptance rests on the independent full Host pass above.
+
+Worker spend, per task and aggregate (one worker; Host excluded):
+
+```text
+usage: input=58 output=24437 cacheRead=2212436 cacheWrite=103667
+cost: total=- input=- output=- cacheRead=- cacheWrite=- model=auto pricing=none
+```
+
+2,340,598 tokens across the four disjoint buckets; cost unknown, not zero. **Halt: batch exhausted.** SER-134 is `done`; the two below-gate ideas were not queued. No remaining unfinished direction.
