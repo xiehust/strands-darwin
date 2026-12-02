@@ -134,6 +134,8 @@ docs/bench/
 
 `compare.ts` 只读 Harbor 的 `result.json`，不碰 darwin 运行时——它是个投影，和 `/status`、`/export` 一样不新增信息通道。
 
+已实现的窄切片是 [SER-134 离线对照工具](../../bench/README.md)：`node bench/compare.mjs BASE_JOB CANDIDATE_JOB`，只读直接 trial 的 `result.json`，输出匹配的二元翻转、平局、分母与排除项。它不执行上面的 live 计划，不比较成本，也不证明配置受控或因果收益；对应的免费临时文件验收加入 `pnpm test`。
+
 ### 4.2 与现有回路的接入点
 
 | 接入点 | 改动 | 备注 |

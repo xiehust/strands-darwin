@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const suites = [
+  'verify-bench-compare.ts',
   'verify-collaboration.ts',
   'verify-collaboration-drivers.ts',
   'verify-collaboration-failures.ts',
