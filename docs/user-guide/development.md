@@ -28,6 +28,8 @@ pnpm build        # emit dist/: the CLI, the built-in skill assets and dist/patc
 pnpm dev-repl     # line-oriented driver over the same AgentRuntime
 ```
 
+For two completed local Harbor jobs, run `node bench/compare.mjs BASE_JOB CANDIDATE_JOB` from the repository root to see which tasks changed from pass to fail or vice versa. It reads existing results without launching a benchmark. See the [matching rules and exclusions](../../bench/README.md).
+
 No linter is configured. The REPL predates Ink and helps separate runtime faults from terminal-rendering faults.
 
 The npm package (`npm install -g strands-darwin`) is `npm pack` of a built tree: the `files` whitelist ships `dist/src`, `dist/patches` and the README only, `prepack` rebuilds, and `postinstall` runs `patch-package --patch-dir dist/patches`. `spike/verify-npm-patch-format.ts` (in `pnpm test`) pins the pnpm→patch-package conversion, the manifest facts and the startup preflight; `spike/verify-npm-package.ts` packs, installs into a temporary prefix and runs the installed binary — it needs the registry, so run it standalone. Publishing is a release step, not part of any suite.
