@@ -12,14 +12,14 @@
  * | `low`    | minimizes thinking; skips it for simple tasks                |
  * | `medium` | moderate thinking; may skip it for very simple queries       |
  * | `high`   | always thinks (the default)                                  |
- * | `xhigh`  | always thinks, extended depth — Opus only                    |
+ * | `xhigh`  | extended depth — availability depends on the model           |
  * | `max`    | always thinks, no depth constraint                           |
  *
  * See
  * https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html
  *
- * The Opus restriction on `xhigh` is measured, not read: that page says `max` is
- * Opus-only too, and it is not. What Bedrock actually answers, in us-west-2
+ * Sonnet 4.6's restriction on `xhigh` is measured, not read: the original AWS page
+ * said `max` was Opus-only too, and it is not. What Bedrock answers, in us-west-2
  * (`spike/verify-thinking-live.ts` re-checks it):
  *
  * | model                    | low | medium | high | xhigh                | max |
@@ -30,6 +30,10 @@
  *
  * The `xhigh` rejection is a `ValidationException` reading
  * `output_config.effort: Input should be 'low', 'medium', 'high' or 'max'`.
+ *
+ * Sonnet 5.5 supports adaptive thinking and all five effort levels, including
+ * `xhigh`; the Sonnet 4.6 restriction must not carry over to it. See
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html
  *
  * Like {@link ../agent/prompt-cache.ts | prompt caching}, this module only decides
  * *what to ask for* and hands the provider its fields; it never touches a request.
@@ -49,12 +53,6 @@ export type ThinkingEffort = (typeof THINKING_EFFORTS)[number];
 
 /** Anthropic's own default, and the strongest level every adaptive model accepts. */
 export const DEFAULT_THINKING_EFFORT: ThinkingEffort = 'high';
-
-/**
- * Levels only the Opus tier serves. Just `xhigh`, however the AWS page reads — see
- * the measured table above.
- */
-const OPUS_ONLY_EFFORTS: readonly ThinkingEffort[] = ['xhigh'];
 
 export interface ThinkingPlan {
   /** True when the request will carry thinking fields at all. */
@@ -84,6 +82,7 @@ export interface ThinkingPlan {
  */
 const ADAPTIVE_MODEL_MARKERS = [
   'claude-sonnet-4-6',
+  'claude-sonnet-5-5',
   'claude-opus-4-6',
   'claude-opus-4-7',
   'claude-opus-5',
@@ -91,8 +90,15 @@ const ADAPTIVE_MODEL_MARKERS = [
   'claude-fable',
 ];
 
-/** The subset of {@link ADAPTIVE_MODEL_MARKERS} that also serves `xhigh` and `max`. */
-const OPUS_TIER_MARKERS = ['claude-opus-4-6', 'claude-opus-4-7', 'claude-opus-5', 'claude-mythos', 'claude-fable'];
+/** The subset of {@link ADAPTIVE_MODEL_MARKERS} that also serves `xhigh`. */
+const XHIGH_MODEL_MARKERS = [
+  'claude-opus-4-6',
+  'claude-opus-4-7',
+  'claude-opus-5',
+  'claude-mythos',
+  'claude-fable',
+  'claude-sonnet-5-5',
+];
 
 /**
  * Decides what this run asks the model to think.
@@ -132,15 +138,15 @@ function planClaude(modelId: string, effort: ThinkingEffort): ThinkingPlan {
     };
   }
 
-  const opusTier = OPUS_TIER_MARKERS.some((marker) => lowered.includes(marker));
-  if (!opusTier && OPUS_ONLY_EFFORTS.includes(effort)) {
+  const supportsXhigh = XHIGH_MODEL_MARKERS.some((marker) => lowered.includes(marker));
+  if (!supportsXhigh && effort === 'xhigh') {
     // Down to `high`, not up to `max`, even though `max` would be accepted: asking
     // for more depth than the user did is a bill they did not agree to.
     return {
       enabled: true,
       requested: effort,
       effective: DEFAULT_THINKING_EFFORT,
-      problem: `${modelId} does not support ${effort} effort (Opus only) — using ${DEFAULT_THINKING_EFFORT}`,
+      problem: `${modelId} does not support ${effort} effort — using ${DEFAULT_THINKING_EFFORT}`,
     };
   }
 

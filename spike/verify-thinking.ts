@@ -38,7 +38,7 @@ const ROOT = '/tmp/darwin-thinking-test';
 // configPath() and saveThinkingEffort() both resolve under HOME.
 const OWNED_HOME = ownPrivateHome('thinking');
 
-/** Sonnet 4.6: adaptive thinking, but not the two Opus-only levels. */
+/** Sonnet 4.6: adaptive thinking and max, but not xhigh. */
 const SONNET: AppConfig = withSoleChoice({
   provider: 'bedrock',
   model: 'us.anthropic.claude-sonnet-4-6',
@@ -120,18 +120,37 @@ function decisionTable(): void {
   assert('Sonnet 4.6 thinks adaptively', sonnetHigh.enabled && sonnetHigh.effective === 'high');
   assert('…with nothing to report', sonnetHigh.problem === undefined);
 
-  // The whole reason this module exists: xhigh on Sonnet is not degraded by the
+  // The whole reason this module exists: xhigh on Sonnet 4.6 is not degraded by the
   // API, it fails the request.
   const clamped = planThinking(SONNET, 'xhigh');
   assert('xhigh on Sonnet is clamped, not sent', clamped.effective === 'high');
   assert('…the request was remembered', clamped.requested === 'xhigh');
-  assert('…and the clamp is reported', clamped.problem?.includes('Opus only') === true);
+  assert('…and the clamp is reported', clamped.problem?.includes('does not support xhigh effort') === true);
   // Measured, against the AWS page, which claims max is Opus-only as well: Sonnet
   // 4.6 accepts max and rejects only xhigh. Clamping max too would quietly sell the
   // user less thinking than the service was willing to give them.
   const sonnetMax = planThinking(SONNET, 'max');
   assert('max on Sonnet is sent as-is', sonnetMax.effective === 'max');
   assert('…with nothing to report', sonnetMax.problem === undefined);
+
+  // Sonnet 5.5 supports the whole ladder, including xhigh. Provider prefixes,
+  // profile/version suffixes and case must not hide its capabilities.
+  for (const provider of ['bedrock', 'anthropic'] as const) {
+    for (const model of [
+      'claude-sonnet-5-5',
+      'anthropic.claude-sonnet-5-5',
+      'us.anthropic.claude-sonnet-5-5',
+      'global.anthropic.claude-sonnet-5-5',
+      'us.anthropic.claude-sonnet-5-5-v1:0',
+      'US.ANTHROPIC.CLAUDE-SONNET-5-5',
+    ]) {
+      for (const effort of THINKING_EFFORTS) {
+        const plan = planThinking({ ...SONNET, provider, model }, effort);
+        assert(`${provider} ${model} serves ${effort} unchanged`,
+          plan.enabled && plan.requested === effort && plan.effective === effort && plan.problem === undefined);
+      }
+    }
+  }
 
   // Adaptive thinking arrived with Claude 4.6; older Claude models reject it.
   const old = planThinking({ ...SONNET, model: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0' }, 'high');
@@ -279,6 +298,49 @@ async function liveSwitch(): Promise<void> {
   }
 }
 
+async function sonnet55Providers(): Promise<void> {
+  header('thinking — Sonnet 5.5 startup and /effort on both Claude providers');
+
+  const keyEnv = 'DARWIN_TEST_THINKING_ANTHROPIC_KEY';
+  const previousKey = process.env[keyEnv];
+  process.env[keyEnv] = 'sk-test';
+  try {
+    for (const provider of ['bedrock', 'anthropic'] as const) {
+      const config: AppConfig = {
+        ...SONNET, provider,
+        model: provider === 'bedrock' ? 'us.anthropic.claude-sonnet-5-5' : 'claude-sonnet-5-5',
+        apiKeyEnv: keyEnv, thinkingEffort: 'xhigh',
+      };
+      const model = await createModelFromConfig(config);
+      const fields = () => {
+        const current = model.getConfig() as {
+          additionalRequestFields?: unknown;
+          params?: unknown;
+        };
+        return provider === 'bedrock' ? current.additionalRequestFields : current.params;
+      };
+      const expected = (effort: ThinkingEffort) => ({
+        thinking: { type: 'adaptive' }, output_config: { effort },
+      });
+      assert(`${provider} Sonnet 5.5 starts with adaptive thinking at xhigh`,
+        JSON.stringify(fields()) === JSON.stringify(expected('xhigh')));
+
+      for (const effort of THINKING_EFFORTS) {
+        const plan = applyThinkingEffort(model, config, effort);
+        assert(`${provider} Sonnet 5.5 /effort ${effort} is not clamped or warned`,
+          plan.enabled && plan.requested === effort && plan.effective === effort && plan.problem === undefined);
+        assert(`${provider} Sonnet 5.5 /effort ${effort} sends only adaptive thinking and output_config`,
+          JSON.stringify(fields()) === JSON.stringify(expected(effort)));
+      }
+      assert(`${provider} Sonnet 5.5 keeps the same model after /effort updates`,
+        (model.getConfig() as { modelId?: string }).modelId === config.model);
+    }
+  } finally {
+    if (previousKey === undefined) delete process.env[keyEnv];
+    else process.env[keyEnv] = previousKey;
+  }
+}
+
 async function persistence(): Promise<void> {
   header('thinking — /effort is remembered');
 
@@ -332,6 +394,7 @@ async function main(): Promise<void> {
   decisionTable();
   requestFields();
   await liveSwitch();
+  await sonnet55Providers();
   await persistence();
   report();
 }

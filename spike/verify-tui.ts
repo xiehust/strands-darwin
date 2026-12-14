@@ -2613,7 +2613,7 @@ async function effortCommand(): Promise<void> {
     // On the model line, not a line of its own: the header shares the frame with
     // the permission box, and one extra line pushes the box off a 50-row terminal.
     assert('the default level is shown in the header', tui.screen.includes('· effort high'));
-    assert('the header advertises the command', tui.screen.includes('/effort sets thinking depth'));
+    assert('the header advertises the command menu', tui.screen.includes('/ for actions'));
 
     const beforeReport = tui.mark();
     tui.submit('/effort');
@@ -2637,9 +2637,9 @@ async function effortCommand(): Promise<void> {
     // subsequent request, so the clamp has to be both applied and stated.
     const beforeClamp = tui.mark();
     tui.submit('/effort xhigh');
-    await tui.waitFor('Opus only', { timeoutMs: 30_000, from: beforeClamp, settleMs: 400 });
+    await tui.waitFor('does not support xhigh effort', { timeoutMs: 30_000, from: beforeClamp, settleMs: 400 });
     const clamped = tui.screen.slice(beforeClamp);
-    assert('an Opus-only level is clamped', clamped.includes('Opus only'));
+    assert('an unsupported level is clamped', clamped.includes('does not support xhigh effort'));
     // Sliced, not searched whole: the startup frame said 'effort high' too, so the
     // assertion would pass without the clamp ever reaching the header.
     assert('the header shows what will actually happen', clamped.includes('· effort high'));

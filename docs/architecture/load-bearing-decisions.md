@@ -2161,6 +2161,17 @@ spelling remains API-specific: Chat Completions uses `reasoning_effort`, Respons
 checks: `verify-thinking.ts` covers startup and live `/effort` on both API forms;
 `verify-headless-structured.ts` asserts OpenAI `xhigh` stays effective without a warning.
 
+**Sonnet 5.5 is adaptive and accepts the whole effort ladder.** Its model marker is
+recognized on both Claude providers, including Bedrock profile prefixes and version
+suffixes. `xhigh` capability is model-specific, not an Opus-tier rule: Sonnet 5.5
+accepts it unchanged while Sonnet 4.6 retains its measured `xhigh` → `high` clamp.
+The [AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html)
+and [Anthropic effort table](https://platform.claude.com/docs/en/build-with-claude/effort#effort-levels)
+list all five levels. `verify-thinking.ts` checks the decision matrix and the real
+Bedrock/Anthropic model configs at startup and after `/effort` updates without
+making model calls; request fields remain `thinking.type: adaptive` plus
+`output_config.effort`, never a fixed token budget.
+
 **Reasoning round-trips on the Responses path only to the model that produced it (SER-101).**
 Thinking *params* are unchanged — the Responses form stays `{ reasoning: { effort } }` with no
 `include`, because every Responses model measured returns what replay needs without it

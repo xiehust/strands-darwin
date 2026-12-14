@@ -775,7 +775,7 @@ async function thinkingProtocols(): Promise<void> {
     stderr:
       'session: session-fixture\n' +
       'permission-mode: default\n' +
-      'thinking: us.anthropic.claude-sonnet-4-6 does not support xhigh effort (Opus only) — using high\n' +
+      'thinking: us.anthropic.claude-sonnet-4-6 does not support xhigh effort — using high\n' +
       'tool bash — bash: printf fixture\n' +
       'tool bash — ok\n' +
       'usage: input=12 output=3 cacheRead=0 cacheWrite=-\n' +
@@ -793,11 +793,11 @@ async function thinkingProtocols(): Promise<void> {
     enabled: true,
     requested: 'xhigh',
     effective: 'high',
-    problem: 'us.anthropic.claude-sonnet-4-6 does not support xhigh effort (Opus only) — using high',
+    problem: 'us.anthropic.claude-sonnet-4-6 does not support xhigh effort — using high',
   });
   const terminal = records.at(-1)!;
   nodeAssert.deepEqual(terminal['warnings'], [
-    { source: 'thinking', level: 'warn', message: 'us.anthropic.claude-sonnet-4-6 does not support xhigh effort (Opus only) — using high' },
+    { source: 'thinking', level: 'warn', message: 'us.anthropic.claude-sonnet-4-6 does not support xhigh effort — using high' },
   ]);
   nodeAssert.equal(stream.stderr, '');
   assert('stream-json run.started carries requested/effective/problem and the terminal record warns with source thinking', true);
