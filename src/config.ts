@@ -16,6 +16,7 @@ import { BedrockModel } from '@strands-agents/sdk';
 import type { BaseModelConfig, JSONValue, Model } from '@strands-agents/sdk';
 
 import { isValidRule } from './agent/permission-rules.js';
+import { BEDROCK_BEARER_TOKEN_ENV, bedrockBearerTokenFor, bedrockBearerTokenRegion } from './bedrock-bearer-token.js';
 import { APPROVAL_MODES, isApprovalMode, type ApprovalMode } from './agent/permission.js';
 import {
   anthropicCacheConfig,
@@ -107,7 +108,8 @@ export interface ModelFields {
   model: string;
   /**
    * Bedrock, and Bedrock Mantle. Falls back to AWS_REGION, then
-   * AWS_DEFAULT_REGION, then us-west-2.
+   * AWS_DEFAULT_REGION, then the region a short-term AWS_BEARER_TOKEN_BEDROCK was
+   * minted in, then us-west-2.
    */
   region?: string;
   /** Env var holding the API key, for providers that need one. */
@@ -688,6 +690,8 @@ export function resolveRegion(configured?: string): string {
     configured ??
     process.env['AWS_REGION'] ??
     process.env['AWS_DEFAULT_REGION'] ??
+    // A short-term AWS_BEARER_TOKEN_BEDROCK only works in the region it was minted in.
+    bedrockBearerTokenRegion() ??
     DEFAULT_REGION
   );
 }
@@ -2084,8 +2088,9 @@ function createBedrockModel(config: AppConfig, call: ModelCallOptions): Model {
   }
   const cacheConfig = bedrockCacheConfig(planPromptCache(config));
   const thinking = claudeThinkingFields(planThinking(config));
+  const region = resolveRegion(config.region);
   return new BedrockModel({
-    region: resolveRegion(config.region),
+    region,
     modelId: config.model,
     maxTokens: config.maxTokens,
     ...configuredContextWindow(config),
@@ -2099,6 +2104,13 @@ function createBedrockModel(config: AppConfig, call: ModelCallOptions): Model {
     clientConfig: {
       requestHandler: { requestTimeout: config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS },
       ...(call.singleAttempt && { maxAttempts: 1 }),
+      // With AWS_BEARER_TOKEN_BEDROCK present the AWS SDK itself prefers the bearer
+      // scheme. Darwin only steers it, per request, back to SigV4 while the token is a
+      // short-term key that is expired or bound to another region (a certain 403).
+      // Absent the variable nothing is passed, so AWS_AUTH_SCHEME_PREFERENCE applies.
+      ...(BEDROCK_BEARER_TOKEN_ENV in process.env && {
+        authSchemePreference: async () => (bedrockBearerTokenFor(region) === undefined ? ['sigv4'] : ['httpBearerAuth']),
+      }),
     },
     // Appends a cache point after the tool schemas and to the last user message on
     // every request. Omitted entirely when caching is off, since `strategy: 'auto'`
@@ -2232,7 +2244,8 @@ export function bedrockRuntimeOpenAIBaseUrl(region: string): string {
 
 /**
  * The client options for {@link AppConfig.bedrockRuntime}: the runtime base URL
- * plus an `apiKey` *setter* that mints a fresh short-term Bedrock bearer token per
+ * plus an `apiKey` *setter* that sends AWS_BEARER_TOKEN_BEDROCK when it is usable
+ * for `region`, else mints a fresh short-term Bedrock bearer token per
  * request from the standard AWS credential chain — the same generator the SDK's
  * Mantle path loads, imported lazily for the same reason (a Claude-only install
  * never pays for the credential providers at startup).
@@ -2247,6 +2260,10 @@ async function bedrockRuntimeClient(region: string): Promise<{ apiKey: () => Pro
   const provideToken = getTokenProvider({ region });
   return {
     apiKey: async () => {
+      // A usable AWS_BEARER_TOKEN_BEDROCK wins over minting; re-checked per request
+      // so a short-term key that expires mid-session falls back to the chain.
+      const envToken = bedrockBearerTokenFor(region);
+      if (envToken !== undefined) return envToken;
       try {
         return await provideToken();
       } catch (cause) {

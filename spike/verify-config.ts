@@ -174,10 +174,12 @@ async function regionFallback(): Promise<void> {
   const configured = resolveRegion('eu-west-1');
   assert('an explicit region wins', configured === 'eu-west-1');
 
-  const previous = { region: process.env['AWS_REGION'], fallback: process.env['AWS_DEFAULT_REGION'] };
+  const previous = { region: process.env['AWS_REGION'], fallback: process.env['AWS_DEFAULT_REGION'], token: process.env['AWS_BEARER_TOKEN_BEDROCK'] };
   try {
     delete process.env['AWS_REGION'];
     delete process.env['AWS_DEFAULT_REGION'];
+    // A short-term bearer token supplies its own region (verify-bedrock-bearer-token.ts).
+    delete process.env['AWS_BEARER_TOKEN_BEDROCK'];
     assert('falls back to us-west-2 when nothing is set', resolveRegion() === 'us-west-2');
 
     process.env['AWS_DEFAULT_REGION'] = 'ap-southeast-2';
@@ -188,6 +190,7 @@ async function regionFallback(): Promise<void> {
   } finally {
     restoreEnv('AWS_REGION', previous.region);
     restoreEnv('AWS_DEFAULT_REGION', previous.fallback);
+    restoreEnv('AWS_BEARER_TOKEN_BEDROCK', previous.token);
   }
 }
 

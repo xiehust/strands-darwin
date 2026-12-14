@@ -34,6 +34,7 @@ import { planPromptCache } from './agent/prompt-cache.js';
 import { listSessionIds, readLastSessionId, sessionPaths } from './agent/session.js';
 import { loadSystemPrompt } from './agent/system-prompt.js';
 import { planThinking } from './agent/thinking.js';
+import { BEDROCK_BEARER_TOKEN_ENV, bedrockBearerTokenValue, describeBedrockBearerToken } from './bedrock-bearer-token.js';
 import { CliUsageError } from './cli-args.js';
 import {
   ConfigError,
@@ -190,6 +191,13 @@ async function reportConfig(report: Report, projectRoot: string): Promise<AppCon
       if (config.bedrockRuntime === true) report.info(`bedrock runtime on  region ${resolveRegion(config.region)}`);
       if (config.openaiApi !== undefined) report.info(`openai api ${config.openaiApi}`);
       break;
+  }
+  if (config.provider === 'bedrock' || config.bedrockRuntime === true) {
+    // Never the value: only its shape and whether this model's region will use it.
+    const line = describeBedrockBearerToken(resolveRegion(config.region));
+    if (line !== undefined) report.info(line);
+  } else if (config.bedrockMantle === true && bedrockBearerTokenValue() !== undefined) {
+    report.info(`${BEDROCK_BEARER_TOKEN_ENV}: set — not used by Bedrock Mantle (the SDK mints its own token)`);
   }
   if (config.apiKeyEnv !== undefined) {
     // Never the value: only whether the named variable is set.

@@ -57,6 +57,7 @@ const suites = [
   'verify-shell-command.ts',
   'verify-stream-into-static.ts',
   'verify-config.ts',
+  'verify-bedrock-bearer-token.ts',
   'verify-model-headers-command.ts',
   'verify-update-check.ts',
   'verify-update-command.ts',
