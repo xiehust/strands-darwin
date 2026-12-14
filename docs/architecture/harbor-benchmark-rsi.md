@@ -1,6 +1,6 @@
 # Harbor 作为 RSI 自进化的 benchmark 目标 — 初步思路
 
-> 状态：**提案草稿**（2026-09-07）。2026-12-02 已实现 [§4.1 的离线二元结果对照](../../bench/README.md#中文维护说明)；下文的自动运行、打分门槛及反哺流程仍是提案。
+> **历史提案**（2026-09-07）。2026-12-02 已实现 [§4.1 的离线二元结果对照](../../bench/README.md#中文维护说明)。2026-12-14 新增[单候选实验控制器](../../bench/rsi/README.md)，支持独立实验谱系、离线干预校准与可选的 Harbor Docker / AgentCore Instances 执行。实际入口、准入规则和 bundle 传输以新文档为准。下文的产品 Skill 接入和全量发布流程仍是提案。
 > Harbor 以 git submodule 形式挂在 `external/harbor`（fork：`xiehust/harbor`）。
 
 ## 1. 为什么需要它

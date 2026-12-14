@@ -1,5 +1,9 @@
 # Local Harbor binary comparison (SER-134)
 
+For the separate single-candidate experiment controller, offline calibration and
+optional Docker or AgentCore Instances runner, see [Darwin 单候选进化实验](rsi/README.md).
+The comparison command below remains read-only.
+
 ## Command and input boundary
 
 From the repository root, with Node 22 or newer:
