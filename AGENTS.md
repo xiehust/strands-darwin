@@ -15,7 +15,8 @@ Later releases dogfood darwin; git and `docs/iteration-log.md` are the paper tra
 
 ```bash
 pnpm typecheck        # tsc --noEmit — the quality gate (no lint)
-pnpm test             # fast suites only, no model calls, no network
+pnpm test             # fast suites only, no model calls, no network; parallel pool, pty suites serial last
+pnpm test --jobs 1 config   # one at a time, streamed live; positional args filter suite file names
 pnpm start            # run the TUI here; --resume [id] / --session <id> reopen a session
 pnpm dev-repl         # readline fallback driver for debugging without Ink
 pnpm tsx src/cli.ts sessions             # resumable sessions: id, age, first prompt; read-only

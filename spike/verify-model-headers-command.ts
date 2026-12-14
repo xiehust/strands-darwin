@@ -253,7 +253,12 @@ async function cancellationChecks() {
     try {
       const stat = await readFile(`/proc/${pid}/stat`, 'utf8');
       return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[0] !== 'Z';
-    } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+    } catch (error) {
+      // ESRCH: the process exited between open and read — as gone as ENOENT.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ESRCH') return false;
+      throw error;
+    }
   };
   if (process.platform === 'linux') await until(async () => !(await Promise.all(pids.map(running))).some(Boolean));
   const waiting = helper('setTimeout(() => process.stdout.write("Authorization: Bearer shared\\n"), 350)');

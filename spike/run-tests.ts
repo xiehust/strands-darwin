@@ -1,5 +1,18 @@
-/** Runs every fast suite with a private HOME so global Darwin state cannot leak. */
-import { spawnSync } from 'node:child_process';
+/**
+ * Runs every fast suite with a private HOME so global Darwin state cannot leak.
+ *
+ *   pnpm test                     all suites, a pool of parallel workers
+ *   pnpm test --jobs 1            strictly one at a time, output streamed live
+ *   pnpm test config rewind       only suites whose file name contains a filter
+ *
+ * Each suite is still its own process with its own temp HOME. Output of parallel
+ * suites is buffered and printed whole when the suite ends, so blocks never
+ * interleave. Suites that judge real terminal timing ({@link SERIAL_SUITES}) run
+ * after the pool has drained, one at a time with nothing else on the CPU. The
+ * first failure stops new launches; suites already running finish and print.
+ * A timing table (slowest first) ends every run.
+ */
+import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -195,20 +208,132 @@ const suites = [
   'verify-model-command.ts',
 ] as const;
 
-for (const suite of suites) {
+/**
+ * Suites whose verdict depends on wall-clock timing under a real pty or real
+ * process teardown: CPU contention from neighbours turns their waits into
+ * false failures, so they never share the machine with the pool.
+ */
+const SERIAL_SUITES = new Set<string>([
+  ...suites.filter((suite) => suite.endsWith('-pty.ts')),
+  'verify-model-headers-command.ts',
+]);
+
+const SLOWEST_SHOWN = 15;
+
+function usage(problem: string): never {
+  process.stderr.write(`run-tests: ${problem}\nusage: pnpm test [--jobs N] [filter ...]\n`);
+  process.exit(2);
+}
+
+function parseArgs(argv: readonly string[]): { jobs: number; filters: string[] } {
+  let jobs = Math.max(1, Math.min(6, os.availableParallelism() - 2));
+  const filters: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    const inline = arg.startsWith('--jobs=') ? arg.slice('--jobs='.length) : undefined;
+    if (arg === '--jobs' || arg === '-j' || inline !== undefined) {
+      const value = inline ?? argv[++i];
+      if (value === undefined || !/^[1-9][0-9]*$/.test(value)) usage(`--jobs needs a positive integer, got ${JSON.stringify(value ?? '')}`);
+      jobs = Number(value);
+    } else if (arg.startsWith('-')) {
+      usage(`unknown option ${arg}`);
+    } else {
+      filters.push(arg);
+    }
+  }
+  return { jobs, filters };
+}
+
+interface Outcome {
+  readonly suite: string;
+  readonly status: number;
+  readonly seconds: number;
+}
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+
+/** One suite in its own process and temp HOME; `live` streams, otherwise output is returned whole. */
+function runSuite(suite: string, live: boolean): Promise<Outcome & { output: Buffer }> {
   const home = mkdtempSync(path.join(os.tmpdir(), 'darwin-test-home-'));
-  try {
-    const result = spawnSync(process.execPath, ['--import', 'tsx', path.join(import.meta.dirname, suite)], {
-      cwd: path.resolve(import.meta.dirname, '..'),
+  const started = performance.now();
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--import', 'tsx', path.join(import.meta.dirname, suite)], {
+      cwd: ROOT,
       // The private HOME means no suite finds a price cache, so every real-runtime
       // suite would otherwise start the background LiteLLM download: keep the fast
       // suites off the network (the pricing suite injects its own fetch stub).
       env: { ...process.env, HOME: home, DARWIN_MODEL_PRICES_FETCH: 'off' },
-      stdio: 'inherit',
+      stdio: live ? 'inherit' : ['ignore', 'pipe', 'pipe'],
     });
-    if (result.error !== undefined) throw result.error;
-    if (result.status !== 0) process.exit(result.status ?? 1);
-  } finally {
-    rmSync(home, { recursive: true, force: true });
+    const chunks: Buffer[] = [];
+    child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk));
+    child.stderr?.on('data', (chunk: Buffer) => chunks.push(chunk));
+    child.on('error', (error) => {
+      rmSync(home, { recursive: true, force: true });
+      reject(error);
+    });
+    child.on('close', (code, signal) => {
+      rmSync(home, { recursive: true, force: true });
+      resolve({
+        suite,
+        status: code ?? (signal === null ? 1 : 128 + (os.constants.signals[signal] ?? 0)),
+        seconds: (performance.now() - started) / 1000,
+        output: Buffer.concat(chunks),
+      });
+    });
+  });
+}
+
+function banner(outcome: Outcome): string {
+  const verdict = outcome.status === 0 ? 'ok' : `FAILED (exit ${outcome.status})`;
+  return `\n[run-tests] ${outcome.suite} — ${verdict} in ${outcome.seconds.toFixed(1)}s\n`;
+}
+
+const { jobs, filters } = parseArgs(process.argv.slice(2));
+const selected = suites.filter((suite) => filters.length === 0 || filters.some((filter) => suite.includes(filter)));
+if (selected.length === 0) usage(`no suite matches ${filters.map((f) => JSON.stringify(f)).join(', ')}`);
+
+const pooled = jobs === 1 ? [] : selected.filter((suite) => !SERIAL_SUITES.has(suite));
+const serial = jobs === 1 ? [...selected] : selected.filter((suite) => SERIAL_SUITES.has(suite));
+const outcomes: Outcome[] = [];
+let failure: Outcome | undefined;
+const wallStarted = performance.now();
+
+process.stdout.write(
+  jobs === 1
+    ? `[run-tests] ${selected.length} suites, one at a time\n`
+    : `[run-tests] ${selected.length} suites: ${pooled.length} on ${Math.min(jobs, pooled.length)} workers, then ${serial.length} serial\n`,
+);
+
+async function worker(queue: string[]): Promise<void> {
+  for (let suite = queue.shift(); suite !== undefined && failure === undefined; suite = queue.shift()) {
+    const outcome = await runSuite(suite, false);
+    process.stdout.write(outcome.output);
+    process.stdout.write(banner(outcome));
+    outcomes.push(outcome);
+    if (outcome.status !== 0) failure ??= outcome;
   }
 }
+
+const queue = [...pooled];
+await Promise.all(Array.from({ length: Math.min(jobs, pooled.length) }, () => worker(queue)));
+for (const suite of serial) {
+  if (failure !== undefined) break;
+  const outcome = await runSuite(suite, true);
+  process.stdout.write(banner(outcome));
+  outcomes.push(outcome);
+  if (outcome.status !== 0) failure = outcome;
+}
+
+const wall = (performance.now() - wallStarted) / 1000;
+const summed = outcomes.reduce((total, outcome) => total + outcome.seconds, 0);
+const slowest = [...outcomes].sort((a, b) => b.seconds - a.seconds).slice(0, SLOWEST_SHOWN);
+process.stdout.write(`\n[run-tests] slowest ${slowest.length} of ${outcomes.length}:\n`);
+for (const outcome of slowest) {
+  process.stdout.write(`  ${outcome.seconds.toFixed(1).padStart(7)}s  ${outcome.suite}${SERIAL_SUITES.has(outcome.suite) ? '  (serial)' : ''}\n`);
+}
+process.stdout.write(
+  `[run-tests] ${outcomes.length}/${selected.length} suites ran, wall ${wall.toFixed(1)}s, summed ${summed.toFixed(1)}s, jobs ${jobs}` +
+    (failure === undefined ? ', all passed\n' : `, FIRST FAILURE ${failure.suite} (exit ${failure.status})\n`),
+);
+if (failure !== undefined) process.exit(failure.status === 0 ? 1 : failure.status);
