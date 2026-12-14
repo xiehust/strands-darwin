@@ -93,3 +93,7 @@ python3 bench/rsi/evolve.py report "$lab/run" --live
 用上述生成器的全部 9 个任务运行本地 Docker，逐个复核 18 份 trial 的 `verifier_environment_mode=separate`、reward 和异常。oracle 9/9，nop 0/9，无异常。另在 generated-catalog 上运行自定义适配器 install-only，未推送的 refresh 变体从 bundle 安装后得到 Git 版本 `1ea8ab4386b35a951af3391c6fa1cea31edfb259`，编译模块 SHA-256 为 `c5e9735d884312ae0ca9314228e2d14764462d50636d594c9186a781aab99cf7`，容器内 deny 规则加载检查通过。这个 SHA 是独立打包仓库的提交。
 
 AgentCore 仅完成固定版本后端、网络策略、插件构造和任务清单预检。本次未创建 AWS 会话，也未调用付费模型。云端资源生命周期、模型提案和真实任务上的进化收益仍待实测。
+
+## 首批真实模型实验
+
+[Sonnet 5.5 的 A/A 与 SRF-040 消融结果](results/2026-12-14-sonnet55.md)记录了 AgentCore Privileged Instances 上的测量、补跑和成本口径，附 [48 份有效回执的逐次数据](results/2026-12-14-sonnet55.csv)。其中 Sonnet 5.5 的推理配置与并发调整仅应用于实验副本。
