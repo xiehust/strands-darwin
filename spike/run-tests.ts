@@ -206,6 +206,7 @@ const suites = [
   'verify-model-call-budget.ts',
   'verify-thinking.ts',
   'verify-model-command.ts',
+  'verify-rsi.ts',
 ] as const;
 
 /**
