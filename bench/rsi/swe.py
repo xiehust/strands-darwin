@@ -167,7 +167,7 @@ def main():
         task(root / name, case, repo, parent)
         provenance[name] = dict(repo=case.repo, base=parent, fix=case.fix)
     config = dict(backend=args.backend, harbor=str(args.harbor.resolve()), paths={'dev': list(CASES)},
-                  region='us-east-1', model='global.anthropic.claude-sonnet-5-5', effort='low',
+                  region='us-east-1', model='global.anthropic.claude-opus-5-5', effort='medium', promptCache=True,
                   calls=32, tokens=4096, attempts=2, maxRounds=0)
     (root / 'sources.json').write_text(json.dumps(provenance, indent=2) + '\n')
     (root / 'config.json').write_text(json.dumps(config, indent=2) + '\n')

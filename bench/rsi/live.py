@@ -28,7 +28,7 @@ def job(plan, paths, output, label, package):
             "import_path": "darwin_rsi:Experiment", "model_name": "bedrock/" + plan["model"],
             "extra_allowed_hosts": [f"bedrock-runtime.{plan['region']}.amazonaws.com"],
             "kwargs": dict(package, component=plan["component"], region=plan["region"], thinking_effort=plan["effort"],
-                           max_tokens=plan["tokens"], max_model_calls=plan["calls"], prompt_cache=False),
+                           max_tokens=plan["tokens"], max_model_calls=plan["calls"], prompt_cache=plan["promptCache"]),
         }],
         "tasks": [{"path": path} for path in paths],
     }
@@ -52,7 +52,9 @@ def inventory(plan):
 
 def prepare(config):
     plan = json.loads(config.read_text())
-    require(set(plan) == {"harbor", "backend", "region", "model", "effort", "calls", "tokens",
+    # Older calibration configs always ran with caching disabled.
+    require(type(plan.setdefault("promptCache", False)) is bool, "promptCache must be a boolean")
+    require(set(plan) == {"harbor", "backend", "region", "model", "effort", "calls", "tokens", "promptCache",
                           "attempts", "maxRounds", "paths"}, "invalid config fields")
     require(plan["backend"] in ("docker", "agentcore") and
             re.fullmatch(r"[a-z]{2}-[a-z]+-\d", plan["region"]) and
@@ -94,6 +96,7 @@ def check(plan, running):
     if plan['component'] == PROMPT:
         trials = n * counts['dev']
         return dict(backend=plan['backend'], harbor=HARBOR, tasks=counts, aaTrials=trials,
+                    model=plan['model'], effort=plan['effort'], promptCache=plan['promptCache'],
                     trialsPerLayer=trials, layers=list(LAYERS), maxTrials=trials * (1 + len(LAYERS)),
                     promotionPossible=False, runtimePinned=bool(plan.get('runtime')), allocated=False)
     return {"backend": plan["backend"], "harbor": HARBOR, "tasks": counts,

@@ -89,7 +89,7 @@ def collect(job, plan, split, package):
                 and kwargs["compiled"] == package["compiled"] and kwargs["git_ref"] == package["git_ref"]
                 and kwargs["max_model_calls"] == plan["calls"] and kwargs["max_tokens"] == plan["tokens"]
                 and kwargs["region"] == plan["region"] and kwargs["thinking_effort"] == plan["effort"]
-                and kwargs["prompt_cache"] is False, "trial settings mismatch")
+                and kwargs["prompt_cache"] is plan["promptCache"], "trial settings mismatch")
         reward = data["verifier_result"]["rewards"]["reward"]
         require(type(reward) in (int, float) and reward in (0, 1), "not a binary reward")
         require(not (trial / "agent").is_symlink(), "linked agent directory")

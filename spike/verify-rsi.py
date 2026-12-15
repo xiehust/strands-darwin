@@ -76,7 +76,7 @@ def rejects(fn, *args):
 
 
 plan = dict(component=EDITOR, revision=git("rev-parse", "HEAD"), region="us-east-1", calls=8,
-            tokens=4096, effort="low", backend="agentcore", model="us.anthropic.claude-sonnet-4-6",
+            tokens=4096, effort="medium", backend="agentcore", model="global.anthropic.claude-opus-5-5", promptCache=True,
             tasks={"dev": {"example/item": {"checksum": "task-sha"}}})
 for key in HINTS:
     build = artifact(plan, key)
@@ -140,7 +140,7 @@ def lines(*events):
                    for i, e in enumerate(events, 1))
 
 
-start = dict(type="run.started", permissionMode="yolo", resumed=False, thinking={"effective": "low"})
+start = dict(type="run.started", permissionMode="yolo", resumed=False, thinking={"effective": "medium"})
 opening = dict(type="tool.started", name="fileEditor", summary="fileEditor view: secret.txt", toolUseId="t1")
 tool = dict(type="tool.completed", name="fileEditor", status="failure", toolUseId="t1")
 end = dict(type="result", outcome="success", usage={"input": 12, "output": 3}, callStats={"calls": 2})
@@ -182,6 +182,9 @@ with TemporaryDirectory() as tmp:
             result.write_text(json.dumps(dict(data, **change)))
             rejects(collect, folder, plan, "dev", package)
         result.write_text(json.dumps(data))
+        assert spec['agents'][0]['kwargs']['prompt_cache'] is True
+        rejects(collect, folder, dict(plan, promptCache=False), 'dev', package)
+        rejects(receipt, lines(dict(start, thinking={'effective': 'low'}), end), plan)
         pair[side] = collect(folder, plan, "dev", package)
         assert "secret.txt" not in json.dumps(pair)
     crosscheck(root, "dev-0", pair)

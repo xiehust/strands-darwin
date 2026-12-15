@@ -103,7 +103,7 @@ python3 bench/rsi/evolve.py preflight "$lab/pilot"
 
 `maxRounds: 0` 必须只配置 `paths.dev`。这会禁用提案、晋级和报告。B0 是当前完整版本；[四个独立变体](components.py) 分别压缩并行读取说明（B1）、删除重复开场（B2）、压缩工具概述（B3）、精简回复风格（B4）。每次只对照 B0，不叠加，不改 SRF-040、权限、验证要求或提示组装顺序。控制器检查实际构建的 `system-prompt.js` 摘要，不代表直接观测到了模型请求中的提示。不要在任务里覆盖默认提示。
 
-**付费阶段分批授权。** 默认 `us-east-1` / `global.anthropic.claude-sonnet-5-5`，low，关闭缓存，每次最多 4096 输出 token、每题最多 32 次父调用。先确认预算、专用令牌和 Runtime；若预检 `runtimePinned: false`，配置 ARN 后重新 init 到新目录。先执行 `python3 bench/rsi/evolve.py aa "$lab/pilot" --live`，共 24 个 trial。A/A 两侧合并通过率不在 40%–85% 内则 HOLD，先换题。区间只用于筛查难度，不能证明可区分版本。通过后按需执行 `python3 bench/rsi/evolve.py ablate "$lab/pilot" --layer B1 --live`，每层最多启动一次，各 24 个 trial。包括 A/A 最多 120 个 trial，每个另有验证会话。中断或证据不全不自动重跑。
+**付费阶段分批授权。** 新生成的 SWE 配置默认 `us-east-1` / `global.anthropic.claude-opus-5-5`，两侧均为 `medium`、`promptCache: true`。旧配置未指定该字段时仍关闭缓存。缓存是否命中看 `cacheRead`，不能由开关推断。每次最多 4096 输出 token、每题最多 32 次父调用。先确认预算、专用令牌和 Runtime；若预检 `runtimePinned: false`，配置 ARN 后重新 init 到新目录。先执行 `python3 bench/rsi/evolve.py aa "$lab/pilot" --live`，共 24 个 trial。A/A 两侧合并通过率不在 40%–85% 内则 HOLD，先换题。区间只用于筛查难度，不能证明可区分版本。通过后按需执行 `python3 bench/rsi/evolve.py ablate "$lab/pilot" --layer B1 --live`，每层最多启动一次，各 24 个 trial。包括 A/A 最多 120 个 trial，每个另有验证会话。中断或证据不全不自动重跑。
 
 比较时看任务级双向翻转、通过数和两侧全部用量。`deltaByCallCount` 按调用次数相同或不同汇总候选减基线的差额，不能把子组差额解释成固定提示成本。`reached` 仍是编辑器使用记录，不是提示遵循率。每成功任务成本应包含失败试验的费用，零通过时不报告比值。若需要组合实验或产品修改，另选未用于筛题的独立任务确认。
 
