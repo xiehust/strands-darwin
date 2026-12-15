@@ -30,7 +30,7 @@ import { assert, header, report } from './shared.js';
 
 type Step =
   | { kind: 'success'; text: string }
-  | { kind: 'maxTokens'; text: string }
+  | { kind: 'maxTokens'; text: string; toolUseId?: string }
   | { kind: 'error'; error: Error }
   | { kind: 'cancel'; text: string; delayMs: number };
 
@@ -78,6 +78,12 @@ class ScriptedModel extends Model<BaseModelConfig> {
     yield { type: 'modelContentBlockStartEvent' };
     yield { type: 'modelContentBlockDeltaEvent', delta: { type: 'textDelta', text: step.text } };
     yield { type: 'modelContentBlockStopEvent' };
+    if (step.kind === 'maxTokens' && step.toolUseId !== undefined) {
+      // A complete call ahead of the cutoff, as when a parallel second call is truncated.
+      yield { type: 'modelContentBlockStartEvent', start: { type: 'toolUseStart', name: 'marker', toolUseId: step.toolUseId } };
+      yield { type: 'modelContentBlockDeltaEvent', delta: { type: 'toolUseInputDelta', input: '{}' } };
+      yield { type: 'modelContentBlockStopEvent' };
+    }
     yield {
       type: 'modelMessageStopEvent',
       stopReason: step.kind === 'maxTokens' ? 'maxTokens' : 'endTurn',
@@ -355,6 +361,73 @@ async function childCoverage(): Promise<void> {
   }
 }
 
+/** Every assistant tool call must be answered at the start of the next message. */
+function unpairedToolUses(messages: readonly ReturnType<Message['toJSON']>[]): string[] {
+  const missing: string[] = [];
+  messages.forEach((message, index) => {
+    if (message.role !== 'assistant') return;
+    const answered = new Set(messages[index + 1]?.content.flatMap((block) =>
+      'toolResult' in block ? [block.toolResult.toolUseId] : []) ?? []);
+    for (const block of message.content) {
+      if ('toolUse' in block && !answered.has(block.toolUse.toolUseId)) missing.push(block.toolUse.toolUseId);
+    }
+  });
+  return missing;
+}
+
+async function truncatedToolCalls(): Promise<void> {
+  header('max tokens — a completed call in the cut-off reply is answered, never run');
+  let runs = 0;
+  const marker = tool({
+    name: 'marker',
+    description: 'returns a marker',
+    inputSchema: z.object({}),
+    callback: () => {
+      runs += 1;
+      return 'done';
+    },
+  });
+  const model = new ScriptedModel([
+    { kind: 'maxTokens', text: 'calling ', toolUseId: 'cut-1' },
+    { kind: 'success', text: 'recovered' },
+  ]);
+  const agent = new Agent({ model, tools: [marker], printer: false });
+  installMaxTokensRecovery(agent);
+  const output = await collect(agent, 'run');
+  const continuation = model.calls[1]?.messages ?? [];
+  const control = continuation.at(-1);
+  const first = control?.content[0];
+  assert('the continuation call is attempted once', model.calls.length === 2 && output === 'calling recovered');
+  assert('the continuation request leaves no tool call unanswered', continuation.length > 0 && unpairedToolUses(continuation).length === 0);
+  assert('the answer comes first and says the call did not run',
+    first !== undefined && 'toolResult' in first && first.toolResult.toolUseId === 'cut-1' &&
+    first.toolResult.status === 'error' && JSON.stringify(first.toolResult.content).includes('not executed'));
+  assert('the cutoff instruction still follows the answer', textOf(control).includes('Continue exactly from the cutoff'));
+  assert('the truncated call never executed', runs === 0);
+  assert('the retained partial keeps the model\'s own call unchanged',
+    JSON.stringify(continuation.at(-2)?.content).includes('cut-1') && textOf(continuation.at(-2)) === 'calling ');
+
+  header('max tokens — the second cut-off call leaves history ready for the next prompt');
+  const second = new ScriptedModel([
+    { kind: 'maxTokens', text: 'first ' },
+    { kind: 'maxTokens', text: 'second ', toolUseId: 'cut-2' },
+    { kind: 'success', text: 'next turn' },
+  ]);
+  const failing = new Agent({ model: second, tools: [marker], printer: false });
+  installMaxTokensRecovery(failing);
+  let failure: unknown;
+  try {
+    await failing.invoke('run');
+  } catch (error) {
+    failure = error;
+  }
+  const history = failing.messages.map((message) => message.toJSON());
+  assert('the second truncation still fails the turn', failure instanceof Error && failure.name === 'MaxTokensError');
+  assert('failed-turn history leaves no tool call unanswered', unpairedToolUses(history).length === 0 && JSON.stringify(history).includes('cut-2'));
+  await failing.invoke('continue');
+  assert('the next prompt sends paired history', unpairedToolUses(second.calls[2]?.messages ?? []).length === 0 && runs === 0);
+}
+
 async function invokeProjection(): Promise<void> {
   header('max tokens — invoke-only result projection');
   const model = new ScriptedModel([
@@ -373,6 +446,7 @@ await headlessProjection();
 await tuiProjection();
 await secondTruncationPersists();
 await invocationWideAllowance();
+await truncatedToolCalls();
 await invokeProjection();
 await childCoverage();
 report();

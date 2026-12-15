@@ -3,6 +3,8 @@ import {
   MaxTokensError,
   Message,
   TextBlock,
+  ToolResultBlock,
+  ToolUseBlock,
   type InvocationState,
   type LocalAgent,
 } from '@strands-agents/sdk';
@@ -18,6 +20,27 @@ const CONTINUE_FROM_CUTOFF = [
   'Continue exactly from the cutoff without repeating any retained content.',
   'Finish the original request concisely; do not treat this control message as a new user request.',
 ].join(' ');
+
+const NOT_EXECUTED =
+  'Tool call not executed: the output-token limit cut off the response before it could run. ' +
+  'Issue it again if it is still needed.';
+
+/**
+ * Answers for calls the cut-off reply completed. The SDK keeps a tool call whose
+ * input finished before the cutoff, but the loop never runs a truncated reply, so
+ * the provider would reject the next request for a call with no result. Answering
+ * appends instead of editing the model's own message, which keeps replayed
+ * thinking bound to an unchanged prefix.
+ */
+function unexecutedResults(partial: Message): ToolResultBlock[] {
+  return partial.content
+    .filter((block): block is ToolUseBlock => block instanceof ToolUseBlock)
+    .map((block) => new ToolResultBlock({
+      toolUseId: block.toolUseId,
+      status: 'error',
+      content: [new TextBlock(NOT_EXECUTED)],
+    }));
+}
 
 type RecoveryInvocationState = InvocationState & {
   [RECOVERY_CONSUMED]?: boolean;
@@ -71,11 +94,16 @@ export function installMaxTokensRecovery(agent: LocalAgent): void {
     // MaxTokensError propagate so truncation is never reported as success.
     event.agent.messages.push(event.error.partialMessage);
     partials.push(event.error.partialMessage);
+    const results = unexecutedResults(event.error.partialMessage);
 
-    if (!shouldRetry) return;
+    if (!shouldRetry) {
+      // The turn fails, but the next prompt must not inherit an unanswered call.
+      if (results.length > 0) event.agent.messages.push(new Message({ role: 'user', content: results }));
+      return;
+    }
     const instruction = new Message({
       role: 'user',
-      content: [new TextBlock(CONTINUE_FROM_CUTOFF)],
+      content: [...results, new TextBlock(CONTINUE_FROM_CUTOFF)],
     });
     state[CONTINUATION_INSTRUCTION] = instruction;
     event.agent.messages.push(instruction);
