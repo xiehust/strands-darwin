@@ -76,6 +76,37 @@ python3 bench/rsi/evolve.py report "$lab/run" --live
 
 示例配置的 A/A 和消融各 24 个 trial，单轮最多 14 个 trial 和一次提案调用，最终比较 4 个 trial。每个 trial 还需独立 verifier。Harbor 默认删除会话，若中断需按固定版本指南核对每个 trial 的 `agentcore-*.json` 并删除未回收的 capacity provider session。只 stop 会保留计费卷。运行时、镜像、日志与 stack 由部署者单独管理。
 
+## 真实 SWE 开发题与基础提示消融
+
+**仅用于诊断。** [swe.py](swe.py) 固定六个不同仓库的修复提交。只向执行环境提供父提交的包、测试和许可证。`sources.json` 记录父提交和修复提交，`solution/` 保存上游修复，独立断网的验证环境只接收包目录作为判分输入，在非特权子进程中跑[行为检查](swe_checks.py)。这些检查不要求复刻上游补丁，也不代表跑过上游全套测试；不能抵御蓄意伪造测试输出。题目公开，可能有训练污染，不得用作独立报告集。
+
+沿用上文的 `$lab/harbor`。首次加 `--fetch` 从 GitHub 按 SHA 拉取缺失的仓库；之后可从可信缓存离线生成到新目录。运行前审查来源、任务和镜像。以下命令不调用模型：
+
+```bash
+python3 -B bench/rsi/swe.py "$lab/swe" "$lab/harbor" "$lab/upstreams" --fetch
+(cd "$lab/harbor" && .venv/bin/harbor run -e docker -p "$lab/swe" -a oracle -r 0 -n 2 --jobs-dir "$lab/control" --job-name swe-positive)
+(cd "$lab/harbor" && .venv/bin/harbor run -e docker -p "$lab/swe" -a nop -r 0 -n 2 --jobs-dir "$lab/control" --job-name swe-negative)
+python3 bench/rsi/evolve.py init "$lab/pilot" --config "$lab/swe/config.json"
+python3 bench/rsi/evolve.py preflight "$lab/pilot"
+```
+
+2026-12-15 本地 Docker 验收：以 Harbor `853b93d` 逐题核对下表的 12 份回执，全部使用 separate verifier，校验和与 AgentCore 预检清单一致，零运行异常。两份不同深度的 Git 缓存生成了逐字节相同的任务。此处没有 Sonnet 得分。
+
+| 任务 | 上游修复 | 验证重点 | oracle / nop |
+|---|---|---|---|
+| dotenv-roundtrip | [python-dotenv](https://github.com/theskumar/python-dotenv/commit/f7b18d9c72d1abcc2ad4023424b84f5bee30d266) | 跨文件读写、转义及后续绑定 | 1 / 0 |
+| click-collisions | [Click](https://github.com/pallets/click/commit/7e2545f4d99bf0233020e6e1c04d2f4e2f46b259) | 自定义归一化、布尔选项与别名兼容 | 1 / 0 |
+| markdown-backticks | [Python-Markdown](https://github.com/Python-Markdown/markdown/commit/11a4dd55951362e6a359827805853e6920fc0b80) | 不配对定界符、段落隔离、长输入 | 1 / 0 |
+| packaging-specifiers | [packaging](https://github.com/pypa/packaging/commit/5a7d3386d2777180a381eb947f21293124ce8df5) | 版本约束、标记及非法语法 | 1 / 0 |
+| numeric-range | [more-itertools](https://github.com/more-itertools/more-itertools/commit/c629214760c78c0a2235e896d335cccfb3a64466) | 超大范围、等价性及哈希 | 1 / 0 |
+| cron-lists | [validators](https://github.com/kvesteri/validators/commit/b3cf3e8745a134e4e723d88edcefe7a587229206) | 步长组合与字段边界 | 1 / 0 |
+
+`maxRounds: 0` 必须只配置 `paths.dev`。这会禁用提案、晋级和报告。B0 是当前完整版本；[四个独立变体](components.py) 分别压缩并行读取说明（B1）、删除重复开场（B2）、压缩工具概述（B3）、精简回复风格（B4）。每次只对照 B0，不叠加，不改 SRF-040、权限、验证要求或提示组装顺序。控制器检查实际构建的 `system-prompt.js` 摘要，不代表直接观测到了模型请求中的提示。不要在任务里覆盖默认提示。
+
+**付费阶段分批授权。** 默认 `us-east-1` / `global.anthropic.claude-sonnet-5-5`，low，关闭缓存，每次最多 4096 输出 token、每题最多 32 次父调用。先确认预算、专用令牌和 Runtime；若预检 `runtimePinned: false`，配置 ARN 后重新 init 到新目录。先执行 `python3 bench/rsi/evolve.py aa "$lab/pilot" --live`，共 24 个 trial。A/A 两侧合并通过率不在 40%–85% 内则 HOLD，先换题。区间只用于筛查难度，不能证明可区分版本。通过后按需执行 `python3 bench/rsi/evolve.py ablate "$lab/pilot" --layer B1 --live`，每层最多启动一次，各 24 个 trial。包括 A/A 最多 120 个 trial，每个另有验证会话。中断或证据不全不自动重跑。
+
+比较时看任务级双向翻转、通过数和两侧全部用量。`deltaByCallCount` 按调用次数相同或不同汇总候选减基线的差额，不能把子组差额解释成固定提示成本。`reached` 仍是编辑器使用记录，不是提示遵循率。每成功任务成本应包含失败试验的费用，零通过时不报告比值。若需要组合实验或产品修改，另选未用于筛题的独立任务确认。
+
 ## 判分与扩展
 
 - 真实路径在当前亲本上运行开发任务，通过 Darwin 的模型工厂进行一次无工具提案。输入仅含审核过的选项、历史选择、开发集成败和文件编辑工具的有限操作序列及计数。模型可以放弃。输出只接受目录中一个未试过的提示片段，替换实验附加提示，原有 SDK 描述与安全限制保留。消融仅临时移除 SRF-040 说明，不可晋级。

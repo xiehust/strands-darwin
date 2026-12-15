@@ -85,6 +85,7 @@ def collect(job, plan, split, package):
         require(config["environment"]["type"] == plan["backend"] and config["environment"]["delete"] is True
                 and config["agent"]["import_path"] == "darwin_rsi:Experiment"
                 and config["agent"]["extra_allowed_hosts"] == [f"bedrock-runtime.{plan['region']}.amazonaws.com"]
+                and kwargs["component"] == plan["component"]
                 and kwargs["compiled"] == package["compiled"] and kwargs["git_ref"] == package["git_ref"]
                 and kwargs["max_model_calls"] == plan["calls"] and kwargs["max_tokens"] == plan["tokens"]
                 and kwargs["region"] == plan["region"] and kwargs["thinking_effort"] == plan["effort"]

@@ -5,11 +5,10 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from components import EDITOR, PATHS, ROOT, git, materialize, require
+from components import MODULES, PATHS, ROOT, git, materialize, require
 
 BUILD_INPUTS = ["src", "patches", "package.json", "tsconfig.json",
                 "pnpm-lock.yaml", "pnpm-workspace.yaml"]
-MODULE = "dist/src/tools/file-editor-serial.js"
 
 
 def bundle(plan, build, folder):
@@ -18,7 +17,8 @@ def bundle(plan, build, folder):
     with tempfile.TemporaryDirectory() as tmp:
         workspace = Path(tmp)
         subprocess.run(["tar", "-xf", "-"], input=archive, cwd=workspace, check=True)
-        (workspace / PATHS[EDITOR]).write_text(materialize(plan, build))
+        key = plan['component']
+        (workspace / PATHS[key]).write_text(materialize(plan, build))
         git("init", "-q", "-b", "main", cwd=workspace)
         git("add", "-f", "--", *BUILD_INPUTS, cwd=workspace)
         env = {"PATH": os.environ["PATH"]}
@@ -33,6 +33,6 @@ def bundle(plan, build, folder):
         (workspace / "node_modules").symlink_to(ROOT / "node_modules", target_is_directory=True)
         subprocess.run([str(ROOT / "node_modules/.bin/tsc")], cwd=workspace,
                        check=True, timeout=180, stdout=subprocess.DEVNULL)
-        result = hashlib.sha256((workspace / MODULE).read_bytes()).hexdigest()
+        result = hashlib.sha256((workspace / MODULES[key]).read_bytes()).hexdigest()
         require(len(commit) == 40 and path.is_file(), "failed to package candidate")
         return {"bundle": str(path), "git_ref": commit, "compiled": result}

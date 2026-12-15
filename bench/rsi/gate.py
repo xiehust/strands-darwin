@@ -1,6 +1,22 @@
 """Shared paired gate. Repetitions reduce noise but never increase task count."""
 from math import comb
-from components import require
+from components import LAYERS, require
+
+
+def check_diagnostic(command, layer, events):
+    if command == 'aa':
+        require(not events, 'A/A budget already used')
+        return
+    require(command == 'ablate', 'dev-only experiment: no search or held-out report')
+    require(events and events[0]['kind'] == 'aa' and events[0]['decision'] == 'calibrated',
+            'need A/A within 40–85%; use a new panel after HOLD')
+    require(layer in LAYERS and not any(e.get('layer') == layer for e in events),
+            'specify an unused --layer')
+
+
+def baseline_rate(summary):
+    flips = summary['flips']
+    return (2 * flips['both_pass'] + flips['0->1'] + flips['1->0']) / (2 * summary['pairs'])
 
 
 def compare(attempts, expected, repeats):
@@ -39,7 +55,19 @@ def compare(attempts, expected, repeats):
             for k in ("input", "output", "cacheRead", "cacheWrite"):
                 totals[k] = (sum(row["usage"][k] for row in rows)
                              if all(k in row["usage"] for row in rows) else None)
+            totals['passed'] = sum(row['reward'] for row in rows)
             result[side] = totals
+        # Descriptive only: call count is itself affected by the treatment.
+        buckets = {key: dict(pairs=0, calls=0, input=0, output=0) for key in ('equal', 'different')}
+        for pair in attempts:
+            for task, a in pair['parent'].items():
+                b = pair['candidate'][task]
+                group = buckets['equal' if a['calls'] == b['calls'] else 'different']
+                group['pairs'] += 1
+                group['calls'] += b['calls'] - a['calls']
+                for key in ('input', 'output'):
+                    group[key] += b['usage'][key] - a['usage'][key]
+        result['deltaByCallCount'] = buckets
     return result
 
 

@@ -11,7 +11,7 @@ import tempfile
 import uuid
 
 sys.dont_write_bytecode = True
-from components import GUARD, EDITOR, artifact, digest, git, materialize, patch, require
+from components import GUARD, EDITOR, PROMPT, LAYERS, artifact, digest, git, materialize, patch, require
 import gate
 import local
 
@@ -36,7 +36,10 @@ def init(root, config):
             "tasks": {split: [row[0] for row in cases] for split, cases in local.CASES.items()}}
     if config:
         import live
-        plan.update(live.prepare(config), component=EDITOR)
+        plan.update(live.prepare(config))
+        if plan['component'] == PROMPT:
+            for layer in LAYERS:
+                artifact(plan, layer)  # Fail on source drift before spending the A/A budget.
     base = artifact(plan, None if config else [])
     materialize(plan, base)
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -53,7 +56,7 @@ class Experiment:
         require(self.state["plan"] == digest(self.plan), "experiment plan changed")
         self.stack = self.state["lineage"]
         self.events = self.state["events"]
-        self.live = self.plan["component"] == EDITOR
+        self.live = self.plan["component"] in (EDITOR, PROMPT)
         for build in self.stack:
             materialize(self.plan, build)
 
@@ -70,7 +73,7 @@ class Experiment:
         self.save()
         return {k: v for k, v in event.items() if k != "observations"} | {"current": self.stack[-1]["id"]}
 
-    def execute(self, command, authorized):
+    def execute(self, command, authorized, layer=None):
         pending = self.state.get("pending")
         if command == "abandon":
             require(pending, "no interrupted operation")
@@ -86,7 +89,11 @@ class Experiment:
         parent = self.stack[-1]
         rounds = [e for e in self.events if e["kind"] == "round"]
         calibration = next((e for e in self.events if e["decision"] == "calibrated"), None)
-        if command == "ablate":
+        diagnostic = self.plan['component'] == PROMPT
+        require(layer is None or (diagnostic and command == 'ablate'), 'unexpected prompt layer')
+        if diagnostic:
+            gate.check_diagnostic(command, layer, self.events)
+        elif command == "ablate":
             require(self.live and not rounds and not any(e["kind"] == "ablate" for e in self.events),
                     "ablation is a one-time Harbor calibration before search")
         elif command == "aa":
@@ -102,12 +109,20 @@ class Experiment:
         self.directory = self.root / run_id
         self.directory.mkdir()
         event = {"id": run_id, "kind": command, "parent": parent["id"]}
+        if layer:
+            event['layer'] = layer
         # Persist before any task or model call. A crash cannot promote or silently
         # retry a paid trial. Report access and started rounds consume their budget.
         self.state["pending"] = event
         self.save()
         try:
-            if command == "ablate":
+            if command == 'ablate' and diagnostic:
+                candidate = artifact(self.plan, layer)
+                event['candidate'] = candidate
+                (self.directory / 'candidate.patch').write_text(patch(self.plan, candidate))
+                event['comparison'] = self.paired(event, 'dev', parent, candidate)
+                event['decision'] = 'diagnostic'
+            elif command == "ablate":
                 old = artifact(self.plan, "ablate-srf040")
                 event["ablated"] = old
                 event["comparison"] = self.paired(event, "dev", old, parent)
@@ -115,6 +130,11 @@ class Experiment:
             elif command == "aa":
                 event["validation"] = self.paired(event, "dev", parent, parent)
                 event["decision"] = "calibrated"
+                if diagnostic:
+                    rate = gate.baseline_rate(event['validation'])
+                    event['baselineRate'] = rate
+                    if not 0.40 <= rate <= 0.85:
+                        event.update(decision='hold', reason='baseline outside 40–85%; revise development set')
             elif command == "report":
                 event["baseline"] = self.stack[0]["id"]
                 event["comparison"] = self.paired(event, "report", self.stack[0], parent)
@@ -180,11 +200,13 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--config", type=Path, help="init only, pinned Harbor experiment JSON")
     parser.add_argument("--live", action="store_true", help="enable paid Harbor jobs for this invocation")
+    parser.add_argument('--layer', choices=LAYERS, help='dev-only prompt ablation vs B0')
     parser.add_argument("--rounds", type=int, default=1)
     args = parser.parse_args()
     root, cmd = args.directory.absolute(), args.command
     require(1 <= args.rounds <= 8 and (cmd == "round" or args.rounds == 1), "invalid round count")
     require(cmd == "init" or not args.config, "--config is only valid at init")
+    require(cmd == 'ablate' or not args.layer, '--layer requires ablate')
     os.umask(0o077)
     if cmd == "init":
         print(json.dumps(init(root, args.config)))
@@ -203,7 +225,7 @@ def main():
             print(json.dumps(live.check(exp.plan, running=False)))
         else:
             for _ in range(args.rounds):
-                result = exp.execute(cmd, args.live)
+                result = exp.execute(cmd, args.live, args.layer)
                 print(json.dumps(result), flush=True)
                 if result["decision"] == "exhausted":
                     break

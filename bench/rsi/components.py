@@ -8,7 +8,35 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 GUARD = "retry.signature"
 EDITOR = "fileEditor.guidance"
-PATHS = {GUARD: "src/agent/retry-guard.ts", EDITOR: "src/tools/file-editor-serial.ts"}
+PROMPT = "systemPrompt.base"
+PATHS = {GUARD: "src/agent/retry-guard.ts", EDITOR: "src/tools/file-editor-serial.ts",
+         PROMPT: "src/agent/system-prompt.ts"}
+MODULES = {key: 'dist/' + path.removesuffix('.ts') + '.js'
+           for key, path in PATHS.items() if key in (EDITOR, PROMPT)}
+
+# Independent B0 comparisons only. Never trim the permission or verification rules.
+LAYERS = {
+    'B1': ('''7. Batch independent reads: when several tool calls have no dependency between them — searches,
+   file views, status checks — issue them together in one assistant message instead of one call
+   per round. Every round replays the whole conversation to the model; a round that carries one
+   small read costs the same replay as one that carries five.''',
+           '7. Batch independent reads in one assistant message.'),
+    'B2': ('''You act like a careful senior engineer: you read before you change, you change as little as
+possible, and you prove that what you changed works.
+''', ''),
+    'B3': ('''Each tool's description is its contract: what it does, which parameters it requires and its
+limits live there, not here. Optional runtime plugins and MCP servers may add tools beyond the
+built-ins. Prefer using a tool to find something out over guessing or asking the user for what
+you could read yourself.''',
+           'Follow tool descriptions. Prefer tools over guessing or asking about readable facts.'),
+    'B4': ('''- Lead with the outcome: the first sentence of a finished turn says what happened or what you
+  found; supporting detail follows. Output is read in a terminal — keep it readable rather than
+  compressed: drop details that would not change what the reader does next, but write complete
+  sentences, no arrow chains or shorthand you coined while working, no restating the request
+  back. Before a long stretch of tool calls say in a line what you are about to do, and close a
+  long run with a recap that stands on its own.''',
+           '- Lead with the outcome. Use concise sentences. Introduce long tool runs and recap them.'),
+}
 
 # Each operator can only collapse a noisy field. No edits to retry limits or permissions.
 RULES = {
@@ -50,6 +78,11 @@ def render(text, component, variant):
         anchor = "    .replace(NUMBER, '<number>')"
         addition = "".join("    " + RULES[key] + "\n" for key in variant)
         replacement = addition + anchor
+    elif component == PROMPT:
+        if variant is None:
+            return text
+        require(variant in LAYERS, 'unknown prompt layer')
+        anchor, replacement = LAYERS[variant]
     elif component == EDITOR:
         anchor = ' ${FILE_EDITOR_EXISTING_FILE_GUIDANCE}`;'
         if variant == "ablate-srf040":

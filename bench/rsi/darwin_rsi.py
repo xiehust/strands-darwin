@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import shlex
 
+from components import MODULES
 from harbor.agents.installed.darwin import Darwin
 from harbor.agents.model_connection import ResolvedModelConnection
 
@@ -24,7 +25,8 @@ if (!deny.every(name => applied.denyRules.includes(name))) throw Error('delegati
 
 
 class Experiment(Darwin):
-    def __init__(self, *args, bundle, compiled, git_ref, **kwargs):
+    def __init__(self, *args, bundle, compiled, git_ref, component, **kwargs):
+        self.module = MODULES[component]
         if not re.fullmatch("[a-f0-9]{64}", compiled) or not re.fullmatch("[a-f0-9]{40}", git_ref):
             raise ValueError("Invalid build identity")
         self.bundle = Path(bundle)
@@ -46,7 +48,7 @@ class Experiment(Darwin):
             environment,
             'cd "$HOME/.local/share/harbor-darwin" && '
             f'test "$(git rev-parse HEAD)" = "{self._git_ref}" && '
-            f'echo "{self.compiled}  dist/src/tools/file-editor-serial.js" | sha256sum -c -',
+            f'echo "{self.compiled}  {self.module}" | sha256sum -c -',
         )
         await self.exec_as_agent(
             environment,

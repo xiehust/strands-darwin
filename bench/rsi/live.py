@@ -6,7 +6,7 @@ import re
 import subprocess
 import tempfile
 
-from components import ROOT, HINTS, artifact, git, require
+from components import ROOT, EDITOR, PROMPT, LAYERS, HINTS, artifact, git, require
 from evidence import collect
 from pack import bundle
 
@@ -27,7 +27,7 @@ def job(plan, paths, output, label, package):
         "agents": [{
             "import_path": "darwin_rsi:Experiment", "model_name": "bedrock/" + plan["model"],
             "extra_allowed_hosts": [f"bedrock-runtime.{plan['region']}.amazonaws.com"],
-            "kwargs": dict(package, region=plan["region"], thinking_effort=plan["effort"],
+            "kwargs": dict(package, component=plan["component"], region=plan["region"], thinking_effort=plan["effort"],
                            max_tokens=plan["tokens"], max_model_calls=plan["calls"], prompt_cache=False),
         }],
         "tasks": [{"path": path} for path in paths],
@@ -58,19 +58,22 @@ def prepare(config):
             re.fullmatch(r"[a-z]{2}-[a-z]+-\d", plan["region"]) and
             re.fullmatch(r"(?:us|eu|apac|global)\.anthropic\.claude-[a-z0-9.:-]+", plan["model"])
             and plan["effort"] in ("low", "medium", "high"), "invalid backend or profile")
-    for key, cap in (("calls", 200), ("tokens", 64000), ("attempts", 5), ("maxRounds", 8)):
+    for key, cap in (("calls", 200), ("tokens", 64000), ("attempts", 5)):
         require(type(plan[key]) is int and 1 <= plan[key] <= cap, "invalid budget")
+    rounds = plan['maxRounds']
+    require(type(rounds) is int and 0 <= rounds <= 8, 'invalid round budget')
+    plan['component'] = EDITOR if rounds else PROMPT
     plan["harbor"] = str((config.parent / plan["harbor"]).resolve(strict=True))
-    require(set(plan["paths"]) == SPLITS, "expected dev/valid/guard/report")
+    require(set(plan['paths']) == (SPLITS if rounds else {'dev'}), 'task splits do not match round budget')
     for split, paths in plan["paths"].items():
         require(type(paths) is list and 1 <= len(paths) <= 256, "invalid task list")
         plan["paths"][split] = [str((config.parent / p).resolve(strict=True)) for p in paths]
     # Consume a distinct predeclared validation panel per challenge.
-    valid = plan["paths"].pop("valid")
-    rounds = plan["maxRounds"]
-    require(len(valid) >= rounds and len(valid) % rounds == 0, "validation panels must be equal and nonempty")
-    for i in range(rounds):
-        plan["paths"][f"valid-{i}"] = valid[i::rounds]
+    if rounds:
+        valid = plan["paths"].pop("valid")
+        require(len(valid) >= rounds and len(valid) % rounds == 0, "validation panels must be equal and nonempty")
+        for i in range(rounds):
+            plan["paths"][f"valid-{i}"] = valid[i::rounds]
     plan["harborCommit"] = HARBOR
     plan["tasks"] = inventory(plan)
     if plan["backend"] == "agentcore":
@@ -88,6 +91,11 @@ def check(plan, running):
                     "initialize with a pinned HARBOR_AGENTCORE_RUNTIME_ARN")
     counts = {key: len(tasks) for key, tasks in plan["tasks"].items()}
     n = plan["attempts"] * 2
+    if plan['component'] == PROMPT:
+        trials = n * counts['dev']
+        return dict(backend=plan['backend'], harbor=HARBOR, tasks=counts, aaTrials=trials,
+                    trialsPerLayer=trials, layers=list(LAYERS), maxTrials=trials * (1 + len(LAYERS)),
+                    promotionPossible=False, runtimePinned=bool(plan.get('runtime')), allocated=False)
     return {"backend": plan["backend"], "harbor": HARBOR, "tasks": counts,
             "aaTrials": n * counts["dev"], "roundTrials": counts["dev"] + n * (counts["valid-0"] + counts["guard"]),
             "reportTrials": n * counts["report"], "proposerCallsPerRound": 1,

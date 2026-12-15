@@ -6,9 +6,11 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path("bench/rsi").resolve()))
-from components import EDITOR, HINTS, artifact, git, materialize, patch
+from components import EDITOR, HINTS, PROMPT, LAYERS, artifact, git, materialize, patch
+from dataclasses import replace
+from swe import CASES, task, sources
 from evidence import collect, receipt
-from gate import compare, decide
+from gate import baseline_rate, check_diagnostic, compare, decide
 from live import crosscheck, job
 
 if not __debug__:
@@ -85,6 +87,54 @@ assert "1,048,576" in materialize(plan, artifact(plan, "ablate-srf040"))
 assert "{FILE_EDITOR_EXISTING_FILE_GUIDANCE}" not in materialize(plan, artifact(plan, "ablate-srf040"))
 
 
+prompt = dict(plan, component=PROMPT)
+base = materialize(prompt, artifact(prompt, None))
+for layer, (original, replacement) in LAYERS.items():
+    variant = materialize(prompt, artifact(prompt, layer))
+    assert variant == base.replace(original, replacement) and len(variant) < len(base)
+    assert variant.partition('## Permissions')[2] == base.partition('## Permissions')[2]
+rejects(artifact, prompt, 'ablate-srf040')
+ready = [dict(kind='aa', decision='calibrated')]
+check_diagnostic('aa', None, [])
+check_diagnostic('ablate', 'B1', ready)
+rejects(check_diagnostic, 'aa', None, ready)
+rejects(check_diagnostic, 'ablate', 'B1', [])
+rejects(check_diagnostic, 'ablate', 'B1', [dict(kind='aa', decision='hold')])
+rejects(check_diagnostic, 'ablate', 'B1', [*ready, dict(layer='B1', decision='hold')])
+for command in ('round', 'report', 'ablate'):
+    rejects(check_diagnostic, command, None, ready)
+print('PASS RSI independent prompt variants, dev-only A/A gate and per-layer budget')
+
+
+# Build a real local history. Only the parent tests and package may enter the agent image.
+assert len({c.repo for c in CASES.values()}) == len(CASES) == 6
+with TemporaryDirectory() as tmp:
+    cache = Path(tmp)
+    repo = cache / 'validators'
+    repo.mkdir()
+    git('init', '-q', cwd=repo)
+    (repo / 'tests').mkdir()
+    package = Path('src/validators/cron.py')
+    (repo / package).parent.mkdir(parents=True)
+    (repo / 'LICENSE.txt').write_text('local fixture')
+    for state in ('old', 'fixed'):
+        (repo / package).write_text(state)
+        (repo / 'tests/test.py').write_text(state)
+        git('add', '.', cwd=repo)
+        git('-c', 'user.email=test@localhost', '-c', 'user.name=fixture', '-c', 'commit.gpgsign=false',
+            'commit', '-qm', state, cwd=repo)
+    case = replace(CASES['cron-lists'], fix=git('rev-parse', 'HEAD', cwd=repo))
+    folder = cache / 'cron-lists'
+    task(folder, case, *sources(cache, case, False))
+    initial = folder / 'environment/initial'
+    assert (initial / package).read_text() == (initial / 'tests/test.py').read_text() == 'old'
+    assert (folder / 'solution/fixed' / package).read_text() == 'fixed'
+    assert not (initial / '.git').exists() and not list(initial.rglob('check.py'))
+    assert 'environment_mode = "separate"' in (folder / 'task.toml').read_text()
+    compile((folder / 'tests/check.py').read_text(), 'check.py', 'exec')
+print('PASS RSI upstream parent, oracle and verifier separation without network access')
+
+
 def lines(*events):
     return "".join(json.dumps(dict(e, schemaVersion=1, sequence=i)) + "\n"
                    for i, e in enumerate(events, 1))
@@ -140,6 +190,13 @@ with TemporaryDirectory() as tmp:
     rejects(collect, folder, plan, "dev", package)
     repeats = compare([pair] * 8, ["example/item"], 8)
     assert repeats["wins"] == 1 and repeats["sign_p"] == 0.5
+    assert baseline_rate(repeats) == 0.5 and repeats['candidate']['passed'] == 8
+    assert repeats['deltaByCallCount']['equal']['pairs'] == 8
+    changed = dict(pair, candidate={'example/item': dict(pair['candidate']['example/item'], calls=3,
+                                                        usage=dict(input=21, output=2))})
+    measured = compare([pair, changed], ['example/item'], 2)
+    assert measured['deltaByCallCount']['different'] == dict(pairs=1, calls=1, input=9, output=-1)
+    assert measured['candidate']['input'] - measured['parent']['input'] == 9
     rejects(compare, [pair], ["example/item", "missing"], 1)
     rejects(compare, [pair], ["example/item"], 2)
     rejects(compare, [], [], 0)
