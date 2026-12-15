@@ -173,7 +173,10 @@ export function setModelRetryScheduleForTest(factory: (() => ModelRetrySchedule)
  * or a status-less Responses stream error whose code says so (`server_error`,
  * `server_is_overloaded`, `service_unavailable`). The Bedrock runtime's OpenAI
  * surface reports exhausted capacity as a status-less stream error whose whole text
- * is `Model capacity is unavailable.`; that exact text is retried whatever its code.
+ * is `Model capacity is unavailable.`; exact text is a fallback only when the SDK
+ * exposes no code. Explicit codes still decide, including permanent or unknown ones.
+ * Concrete HTTP status takes precedence even over SDK-inferred throttling; without
+ * one, known permanent API error types are excluded even when their code is null.
  * Exact equality, never substring matching: validation/auth failures, opaque errors
  * and transport ambiguity stay fail-closed.
  * Overflow, output-token exhaustion and the stream-interruption `ModelError` owned by
@@ -185,7 +188,9 @@ export function isRetryableModelError(error: unknown): boolean {
 
 /** Status-less stream error codes that name a transient server-side condition. */
 const TRANSIENT_STREAM_CODES = new Set(['server_error', 'server_is_overloaded', 'service_unavailable']);
-/** Whole stream error texts, observed without an HTTP status, that only mean "try again". */
+/** Permanent API error types may be exposed with a null code by the OpenAI client. */
+const PERMANENT_STREAM_TYPES = new Set(['invalid_request_error', 'authentication_error', 'permission_error', 'not_found_error']);
+/** Whole stream error texts used only when neither an HTTP status nor a code is reported. */
 const CAPACITY_MESSAGES = new Set(['Model capacity is unavailable.']);
 
 function modelRetryKind(error: unknown): RetryWaitState['kind'] {
@@ -195,20 +200,23 @@ function modelRetryKind(error: unknown): RetryWaitState['kind'] {
   // already-known `ModelError` to `never` on its false branch.
   const candidate: unknown = error;
   if (isRetryableStreamInterruption(candidate)) return undefined;
-  if (error instanceof ModelThrottledError) return 'throttled';
   const cause: unknown = error.cause;
-  if (!(cause instanceof Error)) return undefined;
-  if (cause.name === 'ThrottlingException') return 'throttled';
-  // A concrete HTTP status takes precedence over a contradictory stream error code.
-  if ('status' in cause && cause.status !== undefined && cause.status !== null) {
+  // A concrete HTTP status wins even when the SDK inferred throttling from prose/code.
+  if (cause instanceof Error && 'status' in cause && cause.status !== undefined && cause.status !== null) {
+    if (cause.status === 429) return 'throttled';
     return typeof cause.status === 'number' && [500, 502, 503, 504, 529].includes(cause.status) ? 'server-error' : undefined;
   }
-  // The one known capacity text is retried whatever stream code accompanies it.
-  if (CAPACITY_MESSAGES.has(cause.message)) return 'server-error';
-  // Otherwise an explicit code decides; an unknown one stays fail-closed.
-  return 'code' in cause && typeof cause.code === 'string' && TRANSIENT_STREAM_CODES.has(cause.code)
-    ? 'server-error'
-    : undefined;
+  if (cause instanceof Error && 'type' in cause && typeof cause.type === 'string' && PERMANENT_STREAM_TYPES.has(cause.type)) {
+    return undefined;
+  }
+  if (error instanceof ModelThrottledError) return 'throttled';
+  if (!(cause instanceof Error)) return undefined;
+  if (cause.name === 'ThrottlingException') return 'throttled';
+  // An explicit code decides before prose; permanent/unknown/malformed codes fail closed.
+  if ('code' in cause && cause.code !== undefined && cause.code !== null) {
+    return typeof cause.code === 'string' && TRANSIENT_STREAM_CODES.has(cause.code) ? 'server-error' : undefined;
+  }
+  return CAPACITY_MESSAGES.has(cause.message) ? 'server-error' : undefined;
 }
 
 /** Public OpenAI/Anthropic error headers, not provider internals; seconds or HTTP date. */

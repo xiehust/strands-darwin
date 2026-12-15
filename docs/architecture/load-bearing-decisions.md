@@ -207,10 +207,17 @@ named `ThrottlingException`, has HTTP status 500/502/503/504/529, or has a statu
 `server_error`, `server_is_overloaded` or `service_unavailable` code; also a status-less stream
 error whose whole text is exactly `Model capacity is unavailable.` — the Bedrock runtime OpenAI
 surface's capacity failure, seen ten times in one gpt-6.3-astra session with one attempt each and
-an undiagnosed code, so it is matched by exact equality whatever its code; never
-`ContextWindowOverflowError`, `MaxTokensError`, the exact
-stream-interruption `ModelError` owned by `stream-resumption.ts`, other opaque/message-only errors,
-auth/validation failures, or ambiguous transport failures), computes the
+an undiagnosed code, so exact equality is a fallback only when the SDK exposes no code (absent,
+`undefined` or `null`). The Responses adapter drops falsy wire codes; this layer cannot recover
+that discarded metadata. A concrete HTTP status takes precedence even over SDK throttle
+classification (429 stays throttled). Without a status, known permanent API error types
+(`invalid_request_error`, `authentication_error`, `permission_error`, `not_found_error`) are
+excluded even with a null code or SDK-inferred throttling. Otherwise SDK throttling is retained,
+then an explicit stream code decides before prose. Permanent, unknown or malformed codes
+exposed by the SDK never become retryable because of the capacity text. Excluded:
+`ContextWindowOverflowError`, `MaxTokensError`, the exact stream-interruption `ModelError` owned by
+`stream-resumption.ts`, other opaque/message-only errors, auth/validation failures, or ambiguous
+transport failures), computes the
 delay with the SDK's own exported `ExponentialBackoff` (6 attempts, 4 s base, 240 s cap, full jitter
 — the default's numbers, resetting per budget when `attemptCount === 1`), publishes one frozen
 `RetryWaitState` (`attempt`, `maxAttempts`, `waitMs`, `until`, `kind`, `reason` ≤ 200 code points) and sets

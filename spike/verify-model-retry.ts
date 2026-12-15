@@ -81,12 +81,19 @@ const SERVER_ERROR_MESSAGE = 'The server had an error while processing your requ
 /** As the Bedrock runtime's OpenAI surface streams it for gpt-6.3-astra (2026-12-15). */
 const CAPACITY_MESSAGE = 'Model capacity is unavailable.';
 type SseEvent = { type?: string } & Record<string, unknown>;
-type ProviderReply = { status?: number; retryAfter?: string; retryAfterMs?: string; events?: SseEvent[] };
-const serverFailure = (type: 'response.failed' | 'error', code = 'server_error'): ProviderReply => ({
+type ProviderReply = {
+  status?: number;
+  retryAfter?: string;
+  retryAfterMs?: string;
+  events?: SseEvent[];
+  error?: { code: string; message: string };
+};
+const serverFailure = (type: 'response.failed' | 'error', code = 'server_error', message = SERVER_ERROR_MESSAGE): ProviderReply => ({
   events: [{ type, ...(type === 'response.failed'
-    ? { response: { error: { code, message: SERVER_ERROR_MESSAGE } } }
-    : { code, message: SERVER_ERROR_MESSAGE }) }],
+    ? { response: { error: { code, message } } }
+    : { code, message }) }],
 });
+const capacityFailure: ProviderReply = { events: [{ type: 'error', message: CAPACITY_MESSAGE }] };
 const responseCreated: SseEvent = { type: 'response.created', response: { id: 'resp_retry' } };
 const responseCompleted: SseEvent = { type: 'response.completed', response: {} };
 const recoveredReply: ProviderReply = { events: [responseCreated,
@@ -113,7 +120,7 @@ async function withResponses<T>(
     });
     response.end(reply.events
       ? reply.events.map(event => `${event.type ? `event: ${event.type}\n` : ''}data: ${JSON.stringify(event)}\n\n`).join('')
-      : JSON.stringify({ error: { message: SERVER_ERROR_MESSAGE, code: 'server_error' } }));
+      : JSON.stringify({ error: reply.error ?? { message: SERVER_ERROR_MESSAGE, code: 'server_error' } }));
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
@@ -278,14 +285,35 @@ try {
     assert('a status-less server_error code is retryable', isRetryableModelError(providerError({ code: 'server_error' })));
     assert('documented overload codes are retryable', ['server_is_overloaded', 'service_unavailable']
       .every(code => isRetryableModelError(providerError({ code }))));
-    assert('the exact status-less capacity text is retryable with or without a code',
-      [{}, { code: 'model_capacity_unavailable' }].every(fields => isRetryableModelError(providerError(fields, CAPACITY_MESSAGE))));
+    assert('the exact status-less capacity text is retryable when no code is reported',
+      [{}, { code: undefined }, { code: null }].every(fields => isRetryableModelError(providerError(fields, CAPACITY_MESSAGE))));
+    assert('explicit transient codes remain retryable with the capacity text',
+      ['server_error', 'server_is_overloaded', 'service_unavailable']
+        .every(code => isRetryableModelError(providerError({ code }, CAPACITY_MESSAGE))));
+    assert('permanent, unknown and malformed codes win over the capacity text',
+      ['invalid_request_error', 'authentication_error', 'model_capacity_unavailable', '', 42, false]
+        .every(code => !isRetryableModelError(providerError({ code }, CAPACITY_MESSAGE))));
+    assert('known permanent error types win over capacity text even without a code',
+      ['invalid_request_error', 'authentication_error', 'permission_error', 'not_found_error'].every(type =>
+        [undefined, null, 'server_error'].every(code => !isRetryableModelError(providerError({ type, code }, CAPACITY_MESSAGE)))));
+    assert('a known permanent type also wins over inferred SDK throttling without an HTTP status',
+      !isRetryableModelError(new ModelThrottledError(CAPACITY_MESSAGE, {
+        cause: Object.assign(new Error(CAPACITY_MESSAGE), { type: 'invalid_request_error', code: 'rate_limit_exceeded' }),
+      })));
     assert('capacity text is never matched loosely or over a concrete HTTP status',
       !isRetryableModelError(providerError({}, `${CAPACITY_MESSAGE} Retry later.`)) &&
       !isRetryableModelError(providerError({}, CAPACITY_MESSAGE.toLowerCase())) &&
       !isRetryableModelError(providerError({ status: 400 }, CAPACITY_MESSAGE)));
     assert('permanent HTTP errors win over misleading server_error prose/code',
       [400, 401, 403, 404, 422, 501, 505].every(status => !isRetryableModelError(providerError({ status, code: 'server_error' }))));
+    assert('permanent HTTP statuses also win over SDK throttle classification',
+      [400, 401, 403, 404, 422].every(status => !isRetryableModelError(new ModelThrottledError(CAPACITY_MESSAGE, {
+        cause: Object.assign(new Error(CAPACITY_MESSAGE), { status, code: 'rate_limit_exceeded' }),
+      }))));
+    assert('HTTP 429 stays retryable when the SDK classifies it as throttling',
+      isRetryableModelError(new ModelThrottledError(CAPACITY_MESSAGE, {
+        cause: Object.assign(new Error(CAPACITY_MESSAGE), { status: 429, code: 'rate_limit_exceeded' }),
+      })));
     assert('message-only, malformed status, transport and unknown codes are not retryable',
       !isRetryableModelError(new ModelError(SERVER_ERROR_MESSAGE)) &&
       [{}, { status: '503', code: 'server_error' }, { code: 'ECONNRESET' }, { code: 'invalid_request_error' }]
@@ -434,27 +462,49 @@ try {
   header('model retry — a streamed capacity failure recovers within the same turn');
   for (const failure of [
     { events: [{ type: 'response.failed', response: { error: { message: CAPACITY_MESSAGE } } }] },
-    { events: [{ type: 'error', message: CAPACITY_MESSAGE }] },
+    capacityFailure,
     { events: [{ error: { message: CAPACITY_MESSAGE } }] },
-    serverFailure('error', 'server_is_overloaded'),
+    // The installed SDK normalizes falsy Responses codes to absence before classification.
+    ...[null, '', false, 0].map(code => ({ events: [{ type: 'error', code, message: CAPACITY_MESSAGE }] })),
+    serverFailure('response.failed', 'server_error', CAPACITY_MESSAGE),
+    serverFailure('error', 'server_is_overloaded', CAPACITY_MESSAGE),
+    serverFailure('error', 'service_unavailable', CAPACITY_MESSAGE),
   ] satisfies ProviderReply[]) {
-    shortSchedule(6, 10);
-    await withResponses([failure, recoveredReply], async (model, requests) => {
+    shortSchedule(6, WAIT_MS);
+    await withResponses([failure, recoveredReply], async (model, requests, callsAt) => {
       const observed = await withRuntime(model, runtime => drive(runtime, 'recover capacity'));
       assert('the streamed capacity/overload failure recovers on attempt 2 against unchanged history',
         observed.stopReason === 'endTurn' && observed.error === undefined && requests.length === 2 &&
         requests[0] === requests[1] && observed.waitAtFailure[0]?.kind === 'server-error');
+      assert('capacity recovery honours the published backoff deadline',
+        observed.waitAtFailure[0]?.waitMs === WAIT_MS && callsAt[1]! >= observed.waitAtFailure[0].until);
     });
   }
 
   header('model retry — permanent Responses failures stop immediately');
-  for (const failure of [{ status: 400 }, { status: 401 }, serverFailure('response.failed', 'invalid_request_error')]) {
+  for (const failure of [
+    { status: 400 }, { status: 401 }, serverFailure('response.failed', 'invalid_request_error'),
+    ...[400, 401, 403].map(status => ({ status, error: { code: 'rate_limit_exceeded', message: CAPACITY_MESSAGE } })),
+    ...(['response.failed', 'error'] as const).flatMap(type =>
+      ['invalid_request_error', 'authentication_error', 'model_capacity_unavailable']
+        .map(code => serverFailure(type, code, CAPACITY_MESSAGE))),
+    ...['invalid_request_error', 'authentication_error', 'permission_error', 'not_found_error'].flatMap(type =>
+      [undefined, null, 'server_error'].map(code => ({ events: [{ error: { type, code, message: CAPACITY_MESSAGE } }] }))),
+  ]) {
     await withResponses([failure, recoveredReply], async (model, requests) => {
       const observed = await withRuntime(model, runtime => drive(runtime, 'permanent failure'));
       assert('validation/auth/unknown codes are not retried despite identical server prose',
         observed.error instanceof ModelError && requests.length === 1 && observed.waitAtFailure[0] === undefined);
     });
   }
+
+  header('model retry — real HTTP 429 retains ordinary throttle recovery');
+  shortSchedule(6, 10);
+  await withResponses([{ status: 429 }, recoveredReply], async (model, requests) => {
+    const observed = await withRuntime(model, runtime => drive(runtime, 'recover HTTP throttle'));
+    assert('HTTP 429 recovers on attempt 2 with the throttle wait kind',
+      observed.stopReason === 'endTurn' && requests.length === 2 && observed.waitAtFailure[0]?.kind === 'throttled');
+  });
 
   header('model retry — Chat SSE and HTTP server failures use the same retry boundary');
   const chatRecovered: ProviderReply = { events: [
@@ -494,22 +544,24 @@ try {
 
   header('model retry — server wait cancellation spends no extra request');
   shortSchedule(6, LONG_WAIT_MS);
-  await withResponses([serverFailure('error'), recoveredReply], async (model, requests) => {
-    await withRuntime(model, async runtime => {
-      let original: Error | undefined;
-      let cancelledAt = 0;
-      const observed = await drive(runtime, 'cancel server wait', event => {
-        if (event.type === 'afterModelCallEvent' && event.error && !original) {
-          original = event.error;
-          setTimeout(() => { cancelledAt = Date.now(); runtime.cancel(); }, 150);
-        }
+  for (const failure of [serverFailure('error'), capacityFailure]) {
+    await withResponses([failure, recoveredReply], async (model, requests) => {
+      await withRuntime(model, async runtime => {
+        let original: Error | undefined;
+        let cancelledAt = 0;
+        const observed = await drive(runtime, 'cancel server wait', event => {
+          if (event.type === 'afterModelCallEvent' && event.error && !original) {
+            original = event.error;
+            setTimeout(() => { cancelledAt = Date.now(); runtime.cancel(); }, 150);
+          }
+        });
+        assert('cancelling server/capacity backoff is prompt and preserves the original error',
+          cancelledAt > 0 && Date.now() - cancelledAt < CANCEL_SETTLE_MS && requests.length === 1 && observed.error === original);
+        assert('cancelled server retry names the next attempt and clears the wait',
+          runtime.retryOutcome()?.kind === 'cancelled' && runtime.retryWait() === undefined);
       });
-      assert('cancelling server backoff is prompt and preserves the original error',
-        cancelledAt > 0 && Date.now() - cancelledAt < CANCEL_SETTLE_MS && requests.length === 1 && observed.error === original);
-      assert('cancelled server retry names the next attempt and clears the wait',
-        runtime.retryOutcome()?.kind === 'cancelled' && runtime.retryWait() === undefined);
     });
-  });
+  }
 
   header('model retry — provider Retry-After is honoured or refused above the ceiling');
   shortSchedule(6, 10);
@@ -547,26 +599,28 @@ try {
     { type: 'response.output_item.added', item: { type: 'function_call', id, call_id: id, name: 'count', arguments: '' } },
     { type: 'response.function_call_arguments.done', item_id: id, arguments: '{}' },
   ];
-  await withResponses([
-    { events: [responseCreated, ...callEvents('completed'), responseCompleted] },
-    { events: [responseCreated, { type: 'response.output_text.delta', delta: 'partial failed answer' },
-      ...callEvents('failed'), ...serverFailure('response.failed').events!] },
-    recoveredReply,
-  ], async (model, requests) => {
-    let effects = 0;
-    const count = tool({ name: 'count', description: 'Count executions.', inputSchema: z.object({}), callback: () => String(++effects) });
-    const agent = new Agent({ model, tools: [count], printer: false, retryStrategy: null });
-    installModelRetry(agent, { maxAttempts: 6, backoff: new ConstantBackoff({ delayMs: 10 }) });
-    let resultText = '';
-    for await (const event of agent.stream('execute once then recover')) {
-      if (event.type === 'agentResultEvent') resultText = event.result.toString();
-    }
-    assert('one completed tool effect, no execution of the failed streamed call', effects === 1 && resultText === 'recovered');
-    assert('retry history retains the completed tool result but not failed text/tool/prompt duplication',
-      requests.length === 3 && requests[1] === requests[2] && requests[2]!.includes('function_call_output') &&
-      !requests[2]!.includes('partial failed answer') && !requests[2]!.includes('"call_id":"failed"') &&
-      agent.messages.filter(message => message.role === 'user').length === 2);
-  });
+  for (const failure of [serverFailure('response.failed'), capacityFailure]) {
+    await withResponses([
+      { events: [responseCreated, ...callEvents('completed'), responseCompleted] },
+      { events: [responseCreated, { type: 'response.output_text.delta', delta: 'partial failed answer' },
+        ...callEvents('failed'), ...failure.events!] },
+      recoveredReply,
+    ], async (model, requests) => {
+      let effects = 0;
+      const count = tool({ name: 'count', description: 'Count executions.', inputSchema: z.object({}), callback: () => String(++effects) });
+      const agent = new Agent({ model, tools: [count], printer: false, retryStrategy: null });
+      installModelRetry(agent, { maxAttempts: 6, backoff: new ConstantBackoff({ delayMs: 10 }) });
+      let resultText = '';
+      for await (const event of agent.stream('execute once then recover')) {
+        if (event.type === 'agentResultEvent') resultText = event.result.toString();
+      }
+      assert('one completed tool effect, no execution of the failed streamed call', effects === 1 && resultText === 'recovered');
+      assert('retry history retains the completed tool result but not failed text/tool/prompt duplication',
+        requests.length === 3 && requests[1] === requests[2] && requests[2]!.includes('function_call_output') &&
+        !requests[2]!.includes('partial failed answer') && !requests[2]!.includes('"call_id":"failed"') &&
+        agent.messages.filter(message => message.role === 'user').length === 2);
+    });
+  }
 
   header('model retry — (d) every attempt throttles: exactly maxAttempts calls, original error, failure recorded');
   {

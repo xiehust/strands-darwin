@@ -123,9 +123,8 @@ Checks live under `spike/`: `tui <name>` means `verify-tui.ts <name>`; † marks
   Anything past the cap is invisible to the agent; long-form rationale goes to the decisions doc.
 - Non-trivial work: verify with `pnpm typecheck` + `pnpm test` plus the row's listed checks,
   then commit.
-- The installed `darwin` command runs `dist/`, not `src/`: after any commit that touches
-  `src/` or the built-in skills, run `pnpm build` before reporting done — typecheck and
-  tests do not refresh `dist`, so an unbuilt fix is invisible to the next `darwin` launch.
+- The installed `darwin` runs `dist/`, not `src/`: after any commit touching `src/` or
+  built-in skills, run `pnpm build` before reporting done. Tests do not refresh `dist`.
 - Every `/developer` (developer-skill) supervision run must append its batch record to
   `docs/iteration-log.md` before reporting completion — child session id, one milestone table
   row per accepted commit, and what the Host re-ran for acceptance. The log is the paper trail.
