@@ -170,14 +170,23 @@ export function setModelRetryScheduleForTest(factory: (() => ModelRetrySchedule)
  * client's `ThrottlingException` is rethrown as-is by the Bedrock provider and wrapped
  * by `Model.streamAggregated` as a plain `ModelError` whose `cause` is that exception.
  * Explicit provider server failures are retryable too: HTTP 500/502/503/504/529,
- * or a status-less Responses stream `server_error`. No message substring matching:
- * validation/auth failures, opaque errors and transport ambiguity stay fail-closed.
+ * or a status-less Responses stream error whose code says so (`server_error`,
+ * `server_is_overloaded`, `service_unavailable`). The Bedrock runtime's OpenAI
+ * surface reports exhausted capacity as a status-less stream error whose whole text
+ * is `Model capacity is unavailable.`; that exact text is retried whatever its code.
+ * Exact equality, never substring matching: validation/auth failures, opaque errors
+ * and transport ambiguity stay fail-closed.
  * Overflow, output-token exhaustion and the stream-interruption `ModelError` owned by
  * `stream-resumption.ts` are never retried here, whatever their cause says.
  */
 export function isRetryableModelError(error: unknown): boolean {
   return modelRetryKind(error) !== undefined;
 }
+
+/** Status-less stream error codes that name a transient server-side condition. */
+const TRANSIENT_STREAM_CODES = new Set(['server_error', 'server_is_overloaded', 'service_unavailable']);
+/** Whole stream error texts, observed without an HTTP status, that only mean "try again". */
+const CAPACITY_MESSAGES = new Set(['Model capacity is unavailable.']);
 
 function modelRetryKind(error: unknown): RetryWaitState['kind'] {
   if (!(error instanceof ModelError)) return undefined;
@@ -194,7 +203,12 @@ function modelRetryKind(error: unknown): RetryWaitState['kind'] {
   if ('status' in cause && cause.status !== undefined && cause.status !== null) {
     return typeof cause.status === 'number' && [500, 502, 503, 504, 529].includes(cause.status) ? 'server-error' : undefined;
   }
-  return 'code' in cause && cause.code === 'server_error' ? 'server-error' : undefined;
+  // The one known capacity text is retried whatever stream code accompanies it.
+  if (CAPACITY_MESSAGES.has(cause.message)) return 'server-error';
+  // Otherwise an explicit code decides; an unknown one stays fail-closed.
+  return 'code' in cause && typeof cause.code === 'string' && TRANSIENT_STREAM_CODES.has(cause.code)
+    ? 'server-error'
+    : undefined;
 }
 
 /** Public OpenAI/Anthropic error headers, not provider internals; seconds or HTTP date. */

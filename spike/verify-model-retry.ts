@@ -78,6 +78,8 @@ type Step = 'throttle' | 'bedrock-throttle' | 'server-error' | 'validation' | 'o
 
 const BEDROCK_THROTTLE_MESSAGE = 'Too many requests, please wait before trying again.';
 const SERVER_ERROR_MESSAGE = 'The server had an error while processing your request. Sorry about that!';
+/** As the Bedrock runtime's OpenAI surface streams it for gpt-6.3-astra (2026-12-15). */
+const CAPACITY_MESSAGE = 'Model capacity is unavailable.';
 type SseEvent = { type?: string } & Record<string, unknown>;
 type ProviderReply = { status?: number; retryAfter?: string; retryAfterMs?: string; events?: SseEvent[] };
 const serverFailure = (type: 'response.failed' | 'error', code = 'server_error'): ProviderReply => ({
@@ -274,6 +276,14 @@ try {
     assert('explicit transient HTTP statuses are retryable',
       [500, 502, 503, 504, 529].every(status => isRetryableModelError(providerError({ status }))));
     assert('a status-less server_error code is retryable', isRetryableModelError(providerError({ code: 'server_error' })));
+    assert('documented overload codes are retryable', ['server_is_overloaded', 'service_unavailable']
+      .every(code => isRetryableModelError(providerError({ code }))));
+    assert('the exact status-less capacity text is retryable with or without a code',
+      [{}, { code: 'model_capacity_unavailable' }].every(fields => isRetryableModelError(providerError(fields, CAPACITY_MESSAGE))));
+    assert('capacity text is never matched loosely or over a concrete HTTP status',
+      !isRetryableModelError(providerError({}, `${CAPACITY_MESSAGE} Retry later.`)) &&
+      !isRetryableModelError(providerError({}, CAPACITY_MESSAGE.toLowerCase())) &&
+      !isRetryableModelError(providerError({ status: 400 }, CAPACITY_MESSAGE)));
     assert('permanent HTTP errors win over misleading server_error prose/code',
       [400, 401, 403, 404, 422, 501, 505].every(status => !isRetryableModelError(providerError({ status, code: 'server_error' }))));
     assert('message-only, malformed status, transport and unknown codes are not retryable',
@@ -418,6 +428,22 @@ try {
       assert('the wait is published honestly as a server error and honoured',
         observed.waitAtFailure[0]?.kind === 'server-error' &&
         observed.waitAtFailure[0].reason.includes(SERVER_ERROR_MESSAGE) && callsAt[1]! - callsAt[0]! >= WAIT_MS - 15);
+    });
+  }
+
+  header('model retry — a streamed capacity failure recovers within the same turn');
+  for (const failure of [
+    { events: [{ type: 'response.failed', response: { error: { message: CAPACITY_MESSAGE } } }] },
+    { events: [{ type: 'error', message: CAPACITY_MESSAGE }] },
+    { events: [{ error: { message: CAPACITY_MESSAGE } }] },
+    serverFailure('error', 'server_is_overloaded'),
+  ] satisfies ProviderReply[]) {
+    shortSchedule(6, 10);
+    await withResponses([failure, recoveredReply], async (model, requests) => {
+      const observed = await withRuntime(model, runtime => drive(runtime, 'recover capacity'));
+      assert('the streamed capacity/overload failure recovers on attempt 2 against unchanged history',
+        observed.stopReason === 'endTurn' && observed.error === undefined && requests.length === 2 &&
+        requests[0] === requests[1] && observed.waitAtFailure[0]?.kind === 'server-error');
     });
   }
 

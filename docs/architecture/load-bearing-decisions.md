@@ -204,8 +204,12 @@ The installer splits the wait so it is visible and cancellable without touching 
 `event.retry`, never once `event.agent.cancelSignal` is aborted, classifies through
 `isRetryableModelError` (`ModelThrottledError`, plus a `ModelError` whose `cause` is an `Error`
 named `ThrottlingException`, has HTTP status 500/502/503/504/529, or has a status-less Responses
-`server_error` code; never `ContextWindowOverflowError`, `MaxTokensError`, the exact
-stream-interruption `ModelError` owned by `stream-resumption.ts`, opaque/message-only errors,
+`server_error`, `server_is_overloaded` or `service_unavailable` code; also a status-less stream
+error whose whole text is exactly `Model capacity is unavailable.` — the Bedrock runtime OpenAI
+surface's capacity failure, seen ten times in one gpt-6.3-astra session with one attempt each and
+an undiagnosed code, so it is matched by exact equality whatever its code; never
+`ContextWindowOverflowError`, `MaxTokensError`, the exact
+stream-interruption `ModelError` owned by `stream-resumption.ts`, other opaque/message-only errors,
 auth/validation failures, or ambiguous transport failures), computes the
 delay with the SDK's own exported `ExponentialBackoff` (6 attempts, 4 s base, 240 s cap, full jitter
 — the default's numbers, resetting per budget when `attemptCount === 1`), publishes one frozen
