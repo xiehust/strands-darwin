@@ -128,3 +128,5 @@ AgentCore 仅完成固定版本后端、网络策略、插件构造和任务清�
 ## 首批真实模型实验
 
 [Sonnet 5.5 的 A/A 与 SRF-040 消融结果](results/2026-12-14-sonnet55.md)记录了 AgentCore Privileged Instances 上的测量、补跑和成本口径，附 [48 份有效回执的逐次数据](results/2026-12-14-sonnet55.csv)。其中 Sonnet 5.5 的推理配置与并发调整仅应用于实验副本。
+
+[Opus 5.5 在真实 SWE 题上的 A/A 校准](results/2026-12-15-opus55-aa.md)：medium、开启缓存，严格通过率 23/24，高于筛题区间，结论为 HOLD。另记录了 SDK `drop_block` 回退后 `tool_use`/`tool_result` 不匹配导致的失败，附[逐次数据](results/2026-12-15-opus55-aa.csv)。
